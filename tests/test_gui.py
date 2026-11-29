@@ -160,8 +160,11 @@ SELECT_ALL = "Select all clouds"
 
 def cloud_rows(page, **kwargs):
     """The picker's rows, one per cloud — without the row that picks them all,
-    which is a checkbox too and is ticked whenever every cloud is."""
-    return page.get_by_role("checkbox", **kwargs).filter(has_not_text=SELECT_ALL)
+    which is a checkbox too and is ticked whenever every cloud is. The rows are
+    buttons, which also sets them apart from a dialog's own tick boxes."""
+    return (page.get_by_role("checkbox", **kwargs)
+            .and_(page.locator("button"))
+            .filter(has_not_text=SELECT_ALL))
 
 
 def select_clouds(page, names):
