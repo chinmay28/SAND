@@ -155,6 +155,15 @@ FILE_INPUT = "input[type=file]:not([webkitdirectory])"
 FOLDER_INPUT = "input[webkitdirectory]"
 
 
+SELECT_ALL = "Select all clouds"
+
+
+def cloud_rows(page, **kwargs):
+    """The picker's rows, one per cloud — without the row that picks them all,
+    which is a checkbox too and is ticked whenever every cloud is."""
+    return page.get_by_role("checkbox", **kwargs).filter(has_not_text=SELECT_ALL)
+
+
 def select_clouds(page, names):
     """Leave exactly `names` selected in whichever cloud picker is open.
 
@@ -1422,8 +1431,34 @@ class TestChoosingClouds:
             assert app.get_by_role("checkbox").filter(has_text=name).count() == 1
         # A file has three parts, so three clouds start selected however many
         # are connected — and the button says which it is going to.
-        assert app.get_by_role("checkbox", checked=True).count() == 3
+        assert cloud_rows(app, checked=True).count() == 3
         assert app.get_by_role("button", name="↑ Upload to 3 clouds").count() == 1
+
+    def test_one_tick_selects_every_cloud_and_another_clears_them(self, app, tmp_path):
+        self._open_picker(app, tmp_path, "everywhere.txt")
+        try:
+            everything = app.get_by_role("checkbox", name=SELECT_ALL)
+            total = cloud_rows(app).count()
+
+            # From a part selection it reads as neither ticked nor empty, and
+            # a click fills the list rather than emptying it.
+            select_clouds(app, ["ui-two"])
+            expect(everything).to_have_attribute("aria-checked", "mixed")
+            everything.click()
+            expect(cloud_rows(app, checked=True)).to_have_count(total)
+            expect(everything).to_have_attribute("aria-checked", "true")
+            assert app.get_by_role(
+                "button", name=f"↑ Upload to {total} clouds").count() == 1
+            # What was already picked keeps its shard number.
+            assert cloud_rows(app).filter(has_text="ui-two").get_attribute(
+                "title").startswith(f"Shard 1 of {total}")
+
+            everything.click()
+            expect(cloud_rows(app, checked=True)).to_have_count(0)
+            expect(everything).to_have_attribute("aria-checked", "false")
+        finally:
+            app.get_by_role("button", name="Cancel").click()
+            app.wait_for_selector("text=/Upload to \\d+ cloud/", state="detached", timeout=20000)
 
     def test_every_row_says_how_much_more_fits(self, app, tmp_path):
         """The figure that makes the choice a choice.
@@ -4170,7 +4205,7 @@ class TestFilesMissingAPart:
         # file than the one being repaired.
         move = page.get_by_role("dialog", name=re.compile(rf"^Move {names[0]}"))
         move.wait_for(timeout=20000)
-        expect(page.get_by_role("checkbox", checked=True)).to_have_count(3, timeout=20000)
+        expect(cloud_rows(page, checked=True)).to_have_count(3, timeout=20000)
 
         # A file short a part cannot be carried across into a full one — the
         # missing part is on no account to copy from — so it is rebuilt.

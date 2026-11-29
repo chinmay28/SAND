@@ -4,6 +4,7 @@ import { api } from '../api'
 import { Banner, Button, Modal, Spinner } from './ui'
 import { SPACE_QUOTA, spaceLabel, spaceOf, spaceTitle, tightClouds } from '../space'
 import { archivePicks, describeExtract, describePicks, totalBytes } from '../upload'
+import { PICKED_ALL, PICKED_NONE, PICKED_SOME, pickedState, toggleAll } from '../cloudPick'
 
 /* Choosing where a file's shards go, and how it is cut.
 
@@ -186,7 +187,12 @@ function spaceTone(space) {
    alongside the clouds passes every connected account, because any count of
    them is a spread once the code is spelled out. The vault-wide default cannot
    name one — it stores accounts and nothing else — so it leaves the cap at the
-   widest scheme the connected clouds can fill by themselves. */
+   widest scheme the connected clouds can fill by themselves.
+
+   Above the rows sits one that picks all of them, or clears them once they all
+   are — see cloudPick.js for what it does to the order. */
+const SELECT_ALL_LABEL = 'Select all clouds'
+
 export function CloudChoice({ providers, selected, onChange, cap: capProp }) {
   const cap = Math.min(capProp ?? providers.length, MAX_CLOUDS)
   const full = selected.length >= cap
@@ -196,8 +202,55 @@ export function CloudChoice({ providers, selected, onChange, cap: capProp }) {
     else if (!full) onChange([...selected, id])
   }
 
+  const state = pickedState(providers, selected, cap)
+
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+      {/* One cloud is not a list worth a row for picking all of it. */}
+      {providers.length > 1 && (
+        <button
+          type="button"
+          role="checkbox"
+          aria-checked={state === PICKED_ALL ? true : state === PICKED_SOME ? 'mixed' : false}
+          aria-label={SELECT_ALL_LABEL}
+          onClick={() => onChange(toggleAll(providers, selected, cap))}
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            gap: '10px',
+            width: '100%',
+            // Lined up with the rows' own badges: their 3px edge and 12px inset.
+            padding: '4px 13px 4px 15px',
+            textAlign: 'left',
+            background: 'transparent',
+            border: 'none',
+            color: COLORS.textDim,
+            cursor: 'pointer',
+          }}
+        >
+          <span style={{
+            width: '20px',
+            height: '20px',
+            flexShrink: 0,
+            borderRadius: '4px',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            fontFamily: FONT.mono,
+            fontSize: '12px',
+            fontWeight: 700,
+            lineHeight: 1,
+            color: COLORS.bg,
+            background: state === PICKED_NONE ? 'transparent' : COLORS.accent,
+            border: state === PICKED_NONE ? `1px solid ${COLORS.border}` : 'none',
+          }}>{state === PICKED_ALL ? '✓' : state === PICKED_SOME ? '–' : ''}</span>
+          <span style={{ flex: 1, fontFamily: FONT.mono, fontSize: '11px' }}>{SELECT_ALL_LABEL}</span>
+          <span style={{ fontFamily: FONT.mono, fontSize: '10px', color: COLORS.textMuted }}>
+            {selected.length} of {providers.length}
+          </span>
+        </button>
+      )}
+
       {providers.map((provider) => {
         const chosen = selected.includes(provider.id)
         // One shard per cloud, numbered in the order they were picked — which
