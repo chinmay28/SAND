@@ -64,7 +64,9 @@ FAKE_NATIVE = r"""
 """
 
 
-def _bridge_script(mode="on_phone"):
+def _bridge_script(mode="remote"):
+    # The web view only ever shows a server now: "Run on this phone" is the
+    # native app (apps/android/app/.../phone) and loads no page.
     with open(BRIDGE_JS, encoding="utf-8") as f:
         js = f.read()
     assert '"__SAND_MODE__"' in js, "PageBridge.kt replaces this placeholder; keep it"
@@ -86,7 +88,7 @@ def app_page(page, spawn_server, frontend_built):
 def test_the_page_knows_it_is_in_the_app(app_page):
     page, _ = app_page
     assert page.evaluate("window.sandApp && window.sandApp.platform") == "android"
-    assert page.evaluate("window.sandApp.mode") == "on_phone"
+    assert page.evaluate("window.sandApp.mode") == "remote"
     assert page.evaluate("navigator.canShare({ files: [new File(['x'], 'x.txt')] })") is True
 
 

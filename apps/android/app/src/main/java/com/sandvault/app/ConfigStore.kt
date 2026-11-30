@@ -7,7 +7,6 @@ import android.provider.Settings
 import com.sandvault.app.core.AppConfig
 import com.sandvault.app.core.AppMode
 import com.sandvault.app.core.MachineName
-import com.sandvault.app.core.Origin
 
 /**
  * The settings, kept in the shared preferences the settings screen edits
@@ -24,9 +23,6 @@ class ConfigStore(context: Context) {
             else -> null
         },
         serverAddress = prefs.getString(KEY_ADDRESS, "") ?: "",
-        localPort = prefs.getString(KEY_PORT, null)?.toIntOrNull() ?: Origin.SAND_DEFAULT_PORT,
-        shareOnNetwork = prefs.getBoolean(KEY_SHARE, false),
-        keepRunning = prefs.getBoolean(KEY_KEEP, false),
         machineName = prefs.getString(KEY_MACHINE, "") ?: "",
     )
 
@@ -34,14 +30,17 @@ class ConfigStore(context: Context) {
         prefs.edit()
             .putString(KEY_MODE, c.mode?.let(::modeValue))
             .putString(KEY_ADDRESS, c.serverAddress)
-            .putString(KEY_PORT, c.localPort.toString())
-            .putBoolean(KEY_SHARE, c.shareOnNetwork)
-            .putBoolean(KEY_KEEP, c.keepRunning)
+            // What only the server on the phone used, before the phone mode was native.
+            .remove(KEY_PORT).remove(KEY_SHARE).remove(KEY_KEEP)
             .putString(KEY_MACHINE, c.machineName)
             .apply()
     }
 
-    /** The name the vault opens under: the person's, else the phone's own. */
+    /**
+     * The name the vault on the phone writes its index under: the person's,
+     * else the phone's own — the same name the Go server on the phone used
+     * (SAND_INSTANCE), so its local folders are still this machine's.
+     */
     fun machineName(c: AppConfig = load()): String =
         c.machineName.trim().ifEmpty { defaultMachineName() }
 

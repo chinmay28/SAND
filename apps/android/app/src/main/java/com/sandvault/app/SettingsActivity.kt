@@ -1,10 +1,8 @@
 package com.sandvault.app
 
-import android.content.Intent
 import android.os.Bundle
 import android.text.InputType
 import android.view.View
-import android.widget.TextView
 import androidx.activity.enableEdgeToEdge
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
@@ -20,15 +18,15 @@ import com.sandvault.app.core.AppMode
 import com.sandvault.app.core.ModeChange
 import com.sandvault.app.core.ModeSwitch
 import com.sandvault.app.core.Origin
-import com.sandvault.app.core.ServerState
 import kotlin.concurrent.thread
 
 /**
- * The app's own settings — which vault, and how the one on the phone runs.
- * Everything about the vault itself is in the vault's web interface.
+ * The app's own settings — which mode, the server's address, the phone's
+ * name. Everything about the vault itself is in the vault: the server's web
+ * interface, or the phone app's own screens.
  *
  * Changes are saved as they are made; the main screen picks them up when it
- * comes back, restarting the server or reconnecting as needed.
+ * comes back, switching mode or reconnecting as needed.
  */
 class SettingsActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -62,35 +60,31 @@ class SettingsActivity : AppCompatActivity() {
 
     class SettingsFragment : PreferenceFragmentCompat() {
         private lateinit var store: ConfigStore
-        private var unobserve: (() -> Unit)? = null
 
         override fun onCreatePreferences(savedInstanceState: Bundle?, rootKey: String?) {
             preferenceManager.sharedPreferencesName = ConfigStore.FILE
             setPreferencesFromResource(R.xml.preferences, rootKey)
             store = ConfigStore(requireContext())
-            val canRunHere = LocalServer.available(requireContext())
 
             // The mode itself lives under KEY_MODE, as ConfigStore reads it;
-            // the switch only shows it and writes it back.
+            // the switch only shows it and writes it back, through ModeSwitch.
             val runOnPhone = findPreference<SwitchPreferenceCompat>(KEY_RUN_ON_PHONE)!!
             runOnPhone.isChecked = store.load().mode == AppMode.ON_PHONE
             runOnPhone.setOnPreferenceChangeListener { _, on ->
                 val target = if (on == true) AppMode.ON_PHONE else AppMode.REMOTE
-                when (ModeSwitch.check(target, store.load(), canRunHere)) {
-                    ModeChange.Unavailable -> {
-                        message(getString(R.string.setup_phone_unavailable))
-                        false
-                    }
-                    ModeChange.Apply -> {
-                        setMode(target)
+                when (val change = ModeSwitch.check(target, store.load())) {
+                    is ModeChange.Apply -> {
+                        store.save(change.config)
+                        Shortcuts.update(requireContext())
+                        showFor(target)
                         true
                     }
                     ModeChange.NeedsAddress -> {
-                        setMode(target)
-                        // A thin client with nowhere to go: ask where, now.
-                        listView.post { onDisplayPreferenceDialog(findPreference<EditTextPreference>(ConfigStore.KEY_ADDRESS)!!) }
-                        true
+                        // Nowhere to go yet: ask where; only a Continue there switches.
+                        startActivity(SetupActivity.askForServer(requireContext()))
+                        false
                     }
+                    ModeChange.Same -> true
                 }
             }
 
@@ -110,40 +104,19 @@ class SettingsActivity : AppCompatActivity() {
 
             findPreference<Preference>("find_servers")!!.setOnPreferenceClickListener { discover(); true }
 
-            findPreference<EditTextPreference>(ConfigStore.KEY_PORT)!!.apply {
-                if (text == null) text = Origin.SAND_DEFAULT_PORT.toString()
-                setOnBindEditTextListener { it.inputType = InputType.TYPE_CLASS_NUMBER }
-                setOnPreferenceChangeListener { _, v ->
-                    val ok = (v as String).toIntOrNull() in 1024..65535
-                    if (!ok) message(getString(R.string.pref_port) + ": 1024–65535")
-                    ok
-                }
-            }
-
             findPreference<EditTextPreference>(ConfigStore.KEY_MACHINE)!!.apply {
                 setOnBindEditTextListener { it.hint = store.defaultMachineName() }
                 summaryProvider = Preference.SummaryProvider<EditTextPreference> {
                     getString(R.string.pref_machine_summary, store.machineName())
                 }
-            }
-            findPreference<SwitchPreferenceCompat>(ConfigStore.KEY_SHARE)!!.setOnPreferenceChangeListener { _, on ->
-                if (on == true) {
-                    ServerService.lanAddress()?.let { ip ->
-                        message(getString(R.string.notify_server_shared, ip, store.load().localPort) + "\n\n" + getString(R.string.pref_share_summary_on))
-                    }
+                setOnPreferenceChangeListener { _, _ ->
+                    // The vault on the phone opens under the new name from now on.
+                    com.sandvault.app.phone.PhoneModel.get(requireContext()).lock()
+                    com.sandvault.app.phone.PhoneVault.reset()
+                    true
                 }
-                true
             }
-
-            findPreference<Preference>("server_log")!!.setOnPreferenceClickListener { showLog(); true }
-            findPreference<Preference>("restart_server")!!.setOnPreferenceClickListener {
-                LocalServer.restart(requireContext()); true
-            }
-            findPreference<Preference>("stop_server")!!.setOnPreferenceClickListener {
-                LocalServer.stop(requireContext()); true
-            }
-            findPreference<Preference>("version")!!.summary = BuildConfig.VERSION_NAME +
-                if (canRunHere) "" else " · " + getString(R.string.status_unavailable)
+            findPreference<Preference>("version")!!.summary = BuildConfig.VERSION_NAME
 
             showFor(store.load().mode)
         }
@@ -155,32 +128,12 @@ class SettingsActivity : AppCompatActivity() {
             listView.clipToPadding = false
         }
 
-        private fun setMode(m: AppMode) {
-            preferenceManager.sharedPreferences!!.edit().putString(ConfigStore.KEY_MODE, ConfigStore.modeValue(m)).apply()
-            showFor(m)
-        }
-
-        override fun onStart() {
-            super.onStart()
-            val status = findPreference<Preference>("server_status")!!
-            unobserve = LocalServer.observe { s ->
-                activity?.runOnUiThread { status.summary = describe(s) }
-            }
-        }
-
-        override fun onStop() {
-            unobserve?.invoke()
-            unobserve = null
-            super.onStop()
-        }
-
-        private fun describe(s: ServerState): String = when {
-            !LocalServer.available(requireContext()) -> getString(R.string.status_unavailable)
-            s is ServerState.Running -> getString(R.string.status_running, s.version, Origin.loopback(store.load().localPort).toString())
-            s is ServerState.Starting -> getString(R.string.status_starting)
-            s is ServerState.Restarting -> getString(R.string.status_restarting, s.exitCode)
-            s is ServerState.Failed -> getString(R.string.status_failed, s.exitCode)
-            else -> getString(R.string.status_stopped)
+        override fun onResume() {
+            super.onResume()
+            // Back from the address screen, which may have switched.
+            val mode = store.load().mode
+            findPreference<SwitchPreferenceCompat>(KEY_RUN_ON_PHONE)!!.isChecked = mode == AppMode.ON_PHONE
+            showFor(mode)
         }
 
         private fun showFor(mode: AppMode?) {
@@ -208,26 +161,6 @@ class SettingsActivity : AppCompatActivity() {
                         .show()
                 }
             }
-        }
-
-        private fun showLog() {
-            val ctx = requireContext()
-            val text = LocalServer.logTail(ctx).ifBlank { "(empty)" }
-            val view = TextView(ctx).apply {
-                this.text = text
-                setTextIsSelectable(true)
-                typeface = android.graphics.Typeface.MONOSPACE
-                textSize = 10f
-                setPadding(32, 24, 32, 24)
-            }
-            AlertDialog.Builder(ctx)
-                .setTitle(R.string.pref_log)
-                .setView(android.widget.ScrollView(ctx).apply { addView(view) })
-                .setPositiveButton(android.R.string.ok, null)
-                .setNeutralButton(R.string.share_with) { _, _ ->
-                    startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text), null))
-                }
-                .show()
         }
 
         private fun message(text: String) {

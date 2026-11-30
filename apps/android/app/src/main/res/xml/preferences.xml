@@ -6,7 +6,7 @@
     <PreferenceCategory
         app:iconSpaceReserved="false"
         app:title="@string/pref_cat_mode">
-        <!-- One tap between thin client and full stack. Not persisted itself:
+        <!-- One tap between the server and the phone. Not persisted itself:
              SettingsActivity writes the "mode" key that ConfigStore reads, so
              there is still one place the mode is kept. -->
         <SwitchPreferenceCompat
@@ -41,51 +41,11 @@
         app:iconSpaceReserved="false"
         app:key="cat_phone"
         app:title="@string/pref_cat_phone">
-        <Preference
-            app:iconSpaceReserved="false"
-            app:key="server_status"
-            app:singleLineTitle="false"
-            app:title="@string/pref_status" />
-        <SwitchPreferenceCompat
-            app:iconSpaceReserved="false"
-            app:key="share_on_network"
-            app:singleLineTitle="false"
-            app:summaryOff="@string/pref_share_summary_off"
-            app:summaryOn="@string/pref_share_summary_on"
-            app:title="@string/pref_share" />
-        <SwitchPreferenceCompat
-            app:iconSpaceReserved="false"
-            app:key="keep_running"
-            app:singleLineTitle="false"
-            app:summary="@string/pref_keep_summary"
-            app:title="@string/pref_keep" />
         <EditTextPreference
             app:iconSpaceReserved="false"
             app:key="machine_name"
             app:singleLineTitle="false"
             app:title="@string/pref_machine" />
-        <EditTextPreference
-            app:iconSpaceReserved="false"
-            app:key="local_port"
-            app:singleLineTitle="false"
-            app:title="@string/pref_port"
-            app:useSimpleSummaryProvider="true" />
-        <Preference
-            app:iconSpaceReserved="false"
-            app:key="server_log"
-            app:singleLineTitle="false"
-            app:summary="@string/pref_log_summary"
-            app:title="@string/pref_log" />
-        <Preference
-            app:iconSpaceReserved="false"
-            app:key="restart_server"
-            app:singleLineTitle="false"
-            app:title="@string/pref_restart" />
-        <Preference
-            app:iconSpaceReserved="false"
-            app:key="stop_server"
-            app:singleLineTitle="false"
-            app:title="@string/pref_stop" />
     </PreferenceCategory>
 
     <PreferenceCategory

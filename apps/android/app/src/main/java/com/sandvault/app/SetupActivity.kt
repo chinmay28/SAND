@@ -1,5 +1,6 @@
 package com.sandvault.app
 
+import android.content.Context
 import android.content.Intent
 import android.os.Bundle
 import android.view.View
@@ -16,14 +17,18 @@ import com.google.android.material.textfield.TextInputLayout
 import com.sandvault.app.core.AppMode
 import com.sandvault.app.core.DiscoveryProtocol
 import com.sandvault.app.core.Origin
+import com.sandvault.app.phone.PhoneActivity
 import kotlin.concurrent.thread
 
 /**
  * The first screen: is the vault on another machine, or on this phone?
  *
- * Only the choice is made here. What happens to the vault — a new one, one
- * restored from a recovery kit, or this phone joining a vault that runs on
- * another machine — is the vault's own lock screen, which comes next.
+ * Only the choice is made here. What happens to the vault — a new one, or
+ * one restored from a recovery kit — is the vault's own lock screen, which
+ * comes next: the server's web page, or the phone app's own (PhoneActivity).
+ *
+ * Opened by a mode switch that has no server address yet ([askForServer]),
+ * it is the address screen: Continue switches, Back leaves everything as it was.
  */
 class SetupActivity : AppCompatActivity() {
     private var mode: AppMode? = null
@@ -62,15 +67,10 @@ class SetupActivity : AppCompatActivity() {
         val existing = store.load()
         address.setText(existing.serverAddress)
 
-        val canRunHere = LocalServer.available(this)
-        if (!canRunHere) {
-            phone.isEnabled = false
-            phone.alpha = 0.5f
-            findViewById<android.widget.TextView>(R.id.phone_body).setText(R.string.setup_phone_unavailable)
-        }
+        val forServer = intent.getBooleanExtra(EXTRA_FOR_SERVER, false)
 
         remote.setOnClickListener { choose(AppMode.REMOTE) }
-        phone.setOnClickListener { if (canRunHere) choose(AppMode.ON_PHONE) }
+        phone.setOnClickListener { choose(AppMode.ON_PHONE) }
         address.doAfterTextChanged { addressLayout.error = null; refresh() }
         find.setOnClickListener { discover() }
         go.setOnClickListener {
@@ -84,10 +84,20 @@ class SetupActivity : AppCompatActivity() {
                 c = c.copy(serverAddress = o.toString())
             }
             store.save(c)
-            startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP))
+            Shortcuts.update(this)
+            val next = if (m == AppMode.ON_PHONE) PhoneActivity.open(this) else Intent(this, MainActivity::class.java)
+            startActivity(next.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK))
             finish()
         }
-        choose(existing.mode ?: if (canRunHere) null else AppMode.REMOTE)
+        choose(if (forServer) AppMode.REMOTE else existing.mode)
+    }
+
+    companion object {
+        private const val EXTRA_FOR_SERVER = "for_server"
+
+        /** The address screen a switch to the server opens when no address is set yet. */
+        fun askForServer(context: Context): Intent =
+            Intent(context, SetupActivity::class.java).putExtra(EXTRA_FOR_SERVER, true)
     }
 
     private fun choose(m: AppMode?) {
