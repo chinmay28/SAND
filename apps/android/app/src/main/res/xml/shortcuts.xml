@@ -1,6 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Long-press the icon: the app's own settings, reachable whatever the
-     server's web page offers (an older server has no button for them). -->
+     server's web page offers (an older server has no button for them).
+     "Switch to …" sits beside it, added at run time by ModeShortcut, since
+     its label names the mode a tap goes to. -->
 <shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
     <shortcut
         android:enabled="true"

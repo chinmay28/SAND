@@ -39,9 +39,11 @@ import com.sandvault.app.core.AcceptTypes
 import com.sandvault.app.core.AppConfig
 import com.sandvault.app.core.AppMode
 import com.sandvault.app.core.BackPress
+import com.sandvault.app.core.ModeSwitch
 import com.sandvault.app.core.Navigation
 import com.sandvault.app.core.NavigationPolicy
 import com.sandvault.app.core.Origin
+import com.sandvault.app.core.QuickSwitch
 import com.sandvault.app.core.ServerState
 
 /**
@@ -67,6 +69,8 @@ class MainActivity : AppCompatActivity() {
     private lateinit var statusProgress: ProgressBar
     private lateinit var statusButtons: LinearLayout
     private lateinit var fullscreen: FrameLayout
+    private lateinit var modeHere: TextView
+    private lateinit var modeSwitch: TextView
 
     private var bridge: PageBridge? = null
     private var unobserve: (() -> Unit)? = null
@@ -101,6 +105,25 @@ class MainActivity : AppCompatActivity() {
             return
         }
 
+        // The launcher's "Switch to …" shortcut, starting the app: switch
+        // first, so the app opens straight into the other mode. Only once —
+        // a recreate() must not switch back.
+        var askAddress = false
+        if (savedInstanceState == null && intent?.action == ModeShortcut.ACTION_SWITCH) {
+            intent = Intent(intent).setAction(Intent.ACTION_MAIN)
+            when (val s = ModeSwitch.toggle(config, LocalServer.available(this))) {
+                is QuickSwitch.Apply -> {
+                    // Off the phone: its server goes, as from Settings (it may
+                    // still be running from before, kept running).
+                    if (config.mode == AppMode.ON_PHONE) LocalServer.stop(this)
+                    config = config.copy(mode = s.to)
+                    store.save(config)
+                }
+                QuickSwitch.AskAddress -> askAddress = true
+                QuickSwitch.Unavailable -> Toast.makeText(this, R.string.setup_phone_unavailable, Toast.LENGTH_LONG).show()
+            }
+        }
+
         setContentView(R.layout.activity_main)
         web = findViewById(R.id.web)
         statusPanel = findViewById(R.id.status)
@@ -111,6 +134,11 @@ class MainActivity : AppCompatActivity() {
         fullscreen = findViewById(R.id.fullscreen)
         findViewById<View>(R.id.retry).setOnClickListener { retry() }
         findViewById<View>(R.id.settings).setOnClickListener { openSettings() }
+        modeHere = findViewById(R.id.mode_here)
+        modeSwitch = findViewById(R.id.mode_switch)
+        modeSwitch.setOnClickListener { quickSwitch() }
+        showMode()
+        if (askAddress) askForServer()
 
         // The page lays itself out for the screen it is given; the bars and
         // the keyboard are kept out of it here.
@@ -148,19 +176,67 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        // The launcher's "Switch to …" shortcut with the app already open.
+        if (intent.action == ModeShortcut.ACTION_SWITCH && ::config.isInitialized && config.configured) quickSwitch()
+    }
+
     override fun onResume() {
         super.onResume()
         if (!::config.isInitialized || !config.configured) return
+        pickUpSettings()
+    }
+
+    /**
+     * Applies what changed in the settings since this screen read them —
+     * from Settings, the address screen, or a switch: stops or restarts the
+     * server on the phone as needed, and reopens on the new origin.
+     */
+    private fun pickUpSettings() {
         val now = store.load()
         if (now == config) return
-        // Back from settings with something changed.
         val before = config
         config = now
         when {
             now.mode == AppMode.REMOTE && before.mode == AppMode.ON_PHONE -> LocalServer.stop(this)
             now.mode == AppMode.ON_PHONE && before.serverChanged(now) -> LocalServer.restart(this)
         }
-        if (now.origin().getOrNull() != origin || now.mode != before.mode) recreate()
+        if (now.origin().getOrNull() != origin || now.mode != before.mode) recreate() else showMode()
+    }
+
+    // --- switching modes: the strip, and the launcher shortcut ---
+
+    /** One tap to the other mode. Each mode's settings and data stay as they are. */
+    private fun quickSwitch() {
+        val current = store.load()
+        when (val s = ModeSwitch.toggle(current, LocalServer.available(this))) {
+            is QuickSwitch.Apply -> {
+                store.save(current.copy(mode = s.to))
+                pickUpSettings()
+            }
+            QuickSwitch.AskAddress -> askForServer()
+            QuickSwitch.Unavailable -> Toast.makeText(this, R.string.setup_phone_unavailable, Toast.LENGTH_LONG).show()
+        }
+    }
+
+    /**
+     * To a server, with none remembered: the address screen, on top of this
+     * one. Its Continue saves the server mode; Back leaves this mode as it is.
+     */
+    private fun askForServer() {
+        startActivity(Intent(this, SetupActivity::class.java).putExtra(SetupActivity.EXTRA_SWITCH, true))
+    }
+
+    /** The strip's text and button, and the shortcut's label, for the mode now. */
+    private fun showMode() {
+        val canRunHere = LocalServer.available(this)
+        modeHere.text = ModeShortcut.hereLabel(this, ModeSwitch.current(config))
+        val target = ModeSwitch.target(config, canRunHere)
+        modeSwitch.visibility = if (target == null) View.GONE else View.VISIBLE
+        modeSwitch.contentDescription = target?.let { ModeShortcut.switchLabel(this, it) }
+        ModeShortcut.publish(this, config)
     }
 
     override fun onDestroy() {

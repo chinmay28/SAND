@@ -30,6 +30,17 @@
     <string name="retry">Retry</string>
     <string name="open_settings">App settings</string>
 
+    <!-- Switching modes: the strip above the vault, and the launcher shortcut -->
+    <string name="mode_here_phone">On this phone</string>
+    <string name="mode_here_no_server">No server chosen</string>
+    <string name="mode_switch">Switch</string>
+    <string name="switch_to_phone">Switch to this phone</string>
+    <string name="switch_to_server">Switch to %1$s</string>
+    <string name="switch_to_any_server">Switch to a server</string>
+    <string name="switch_short_phone">This phone</string>
+    <string name="switch_short_server">Server</string>
+    <string name="setup_switch_intro">Which server? Your vault on this phone stays exactly as it is — Back returns to it.</string>
+
     <!-- Files -->
     <string name="saved_to_downloads">Saved %1$s to Downloads</string>
     <string name="save_failed">Could not save %1$s: %2$s</string>
