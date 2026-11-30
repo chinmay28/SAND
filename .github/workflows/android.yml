@@ -1,10 +1,13 @@
 name: SAND Vault (Android app)
 
-# Builds the phone app and runs its tests whenever it changes, or anything it
-# packages does: in full-stack mode the APK carries the sand server itself,
-# built from cmd/ and internal/ (with the web client embedded), so a change to
-# the server is a change to the app. The page bridge's contract with the web
-# client is tested in tests/test_android_app.py.
+# Builds the phone app and runs its tests whenever it changes, or the vault
+# format it implements a second time does: "Run on this phone" is native Kotlin
+# (apps/android/core/.../vault) reading and writing what internal/vault,
+# archive, sandfile, splitter, compress and crypto write, and the two are held
+# to each other by the vectors in apps/android/core/src/test/resources/vectors
+# — committed, and regenerated fresh here on every run, in both directions.
+# The page bridge's contract with the web client is tested in
+# tests/test_android_app.py.
 
 on:
   pull_request:
@@ -55,15 +58,26 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@v4
 
-      # The Go side the app depends on: the DNS and time zone the app hands
-      # the server on a phone.
-      - name: hostenv tests
+      # Go reads what the phone wrote: the committed Kotlin vectors.
+      - name: Go reads the committed Kotlin vectors
         working-directory: .
-        run: go test -count=1 ./internal/hostenv/
+        run: go test -count=1 -run 'TestReadsKotlinVectors' ./internal/vault
 
-      # Everything the app decides, as plain JVM tests.
+      # Everything the app decides, and the Kotlin vault against the committed
+      # Go vectors, as plain JVM tests.
       - name: Unit tests
         run: ./gradlew --no-daemon :core:test
+
+      # The same contract against both implementations as they are today, so
+      # neither committed set can go stale: Go writes fresh vectors, Kotlin
+      # reads them and writes its own, Go reads those.
+      - name: Fresh vectors, both ways
+        run: |
+          out="$RUNNER_TEMP/vectors"
+          (cd ../.. && SAND_ANDROID_VECTORS_OUT="$out/go" go test -count=1 -run 'TestWriteAndroidVectors' ./internal/vault)
+          ./gradlew --no-daemon :core:test --tests '*VectorsTest*' --rerun \
+            -Psand.vectors="$out/go" -Psand.writeVectors="$out/kotlin"
+          (cd ../.. && SAND_KOTLIN_VECTORS="$out/kotlin" go test -count=1 -run 'TestReadsKotlinVectors' ./internal/vault)
 
       # The runner image ships the Android SDK; ANDROID_HOME points at it.
       - name: Lint
@@ -72,13 +86,14 @@ jobs:
       - name: Build
         run: ./gradlew --no-daemon :app:assembleRelease
 
-      # An APK without the server builds fine and then has no full-stack
-      # mode at all, so its absence fails the build.
-      - name: Check the server is in the APK
+      # The phone mode is native now: no server binary belongs in the APK,
+      # and the zstd library the vault's parts need does.
+      - name: Check what the APK carries
         run: |
           apk=$(ls app/build/outputs/apk/release/*.apk)
-          unzip -l "$apk" | grep -q "lib/arm64-v8a/libsand.so" || { echo "no libsand.so for arm64-v8a in $apk" >&2; exit 1; }
-          echo "libsand.so present for arm64-v8a"
+          if unzip -l "$apk" | grep -q "libsand.so"; then echo "libsand.so is back in $apk" >&2; exit 1; fi
+          unzip -l "$apk" | grep -q "lib/arm64-v8a/libzstd-jni" || { echo "no zstd for arm64-v8a in $apk" >&2; exit 1; }
+          echo "no server binary; zstd present for arm64-v8a"
 
       - uses: actions/upload-artifact@v4
         with:

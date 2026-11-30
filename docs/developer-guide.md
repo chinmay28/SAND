@@ -205,12 +205,13 @@ Android SDK. The page side of the bridge is `tests/test_android_app.py`.
 make test-android                 # or: cd apps/android && ./gradlew -PcoreOnly :core:test
 cd apps/android
 ./gradlew :app:lintDebug          # Android lint
-./gradlew :app:assembleRelease    # APK, with sand for arm64-v8a built in by Go
-./gradlew :app:assembleDebug -PsandServerAbis=arm64-v8a,x86_64   # plus the emulator's
-./gradlew :app:assembleDebug -PsandServer=false                  # thin client only, no Go
+./gradlew :app:assembleRelease    # APK: the thin client and the native vault; no Go needed
 ```
 
-See [the app's design](design/android.md) for how the server is packaged.
+The phone's vault is a second implementation of the format in Kotlin, held to
+the Go one by cross-implementation vectors in both directions; see
+[the app's design](design/android.md#the-proof-vectors-in-both-directions) for
+what they cover and how to regenerate them.
 
 ### What CI runs
 
@@ -218,7 +219,7 @@ See [the app's design](design/android.md) for how the server is packaged.
 |---|---|---|
 | [`dco.yml`](../.github/workflows/dco.yml) | Every pull request | Every non-merge commit must carry a `Signed-off-by` matching its author exactly |
 | [`firetv.yml`](../.github/workflows/firetv.yml) | PRs and pushes to `main` touching `apps/firetv/**`, `internal/tvdiscover/**` or the workflow; manual | SAND TV: `testDebugUnitTest`, `lintDebug`, `assembleRelease`, a check that `libffmpegJNI.so` is in the APK for `armeabi-v7a` and `arm64-v8a`, and the APK as an artifact |
-| [`android.yml`](../.github/workflows/android.yml) | PRs and pushes to `main` touching `apps/android/**`, `cmd/**`, `internal/**`, `go.mod`/`go.sum` or the workflow; manual | The Android app: `internal/hostenv` tests, `:core:test`, `:app:lintDebug`, `:app:assembleRelease`, a check that `libsand.so` is in the APK for `arm64-v8a`, and the APK as an artifact |
+| [`android.yml`](../.github/workflows/android.yml) | PRs and pushes to `main` touching `apps/android/**`, `cmd/**`, `internal/**`, `go.mod`/`go.sum` or the workflow; manual | The Android app: Go reading the committed Kotlin vectors, `:core:test` (the Kotlin vault against the committed Go vectors), fresh vectors regenerated and read in both directions, `:app:lintDebug`, `:app:assembleRelease`, a check that no `libsand.so` is in the APK and zstd is, and the APK as an artifact |
 | [`release.yml`](../.github/workflows/release.yml) | Tags `v*`, pushes to `main`, manual | See [Releases](#releases) |
 
 **CI does not run the Go tests, `go vet`, the e2e suite or

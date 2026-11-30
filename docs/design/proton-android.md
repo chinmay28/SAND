@@ -1,6 +1,10 @@
 # Proton Drive on a phone that runs the vault
 
-> Status: built and unit-tested; not yet run against Proton on a device. See [the checklist](#first-run-on-a-phone).
+> **Status: removed.** "Run on this phone" is now a native app with no server
+> in it ([android.md](android.md)), so there is no `sand serve` on the phone for
+> this bridge to serve, and the Proton SDK left the APK with it. The server side
+> (`SAND_APP_BRIDGE`, the app route) is still in Go and inert; this page is kept
+> as the record of the design, should Proton come to the native app.
 
 The `protoncli` backend reaches Proton through Proton's own command-line
 client (see [cloud-backends.md](cloud-backends.md#tier-4--driving-the-services-own-client--done-for-proton)).
