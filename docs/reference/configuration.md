@@ -48,8 +48,8 @@ SAND only has to allow a 64 MB request body for this.
 | `SAND_VAULT` | all commands | Vault path when `--vault` is not given |
 | `SAND_PROFILE` | `sand serve` | Default for `--profile` |
 | `SAND_INSTANCE` | all commands | The name this machine opens the vault under; defaults to the hostname. Set it when two machines share a hostname ([Vault management](../guide/vault-management.md)) |
-| `SAND_DNS`, `SAND_DNS_FILE` | all commands | DNS servers to use instead of the host's own, for a host with no `/etc/resolv.conf`: a list of addresses (`1.1.1.1, 2606:4700::1111`), or a file of them that is re-read when it changes; the file wins while it names any. Earlier versions of the Android app set both for the server they ran on the phone |
-| `SAND_TZ` | all commands | The local time zone, as an IANA name such as `Europe/Berlin`, for a host where Go cannot find it (Android, or a container with no zone database). Schedules such as *daily at 03:00* follow it |
+| `SAND_DNS`, `SAND_DNS_FILE` | all commands | DNS servers to use instead of the host's own, for a host with no `/etc/resolv.conf`: a list of addresses (`1.1.1.1, 2606:4700::1111`), or a file of them that is re-read when it changes; the file wins while it names any. The Android app sets both ([Android app](../design/android.md)) |
+| `SAND_TZ` | all commands | The local time zone, as an IANA name such as `Europe/Berlin`, for a host where Go cannot find it (Android). Schedules such as *daily at 03:00* follow it |
 | `SAND_OAUTH_REDIRECT` | `sand serve` | Pin the OAuth redirect URI, such as `https://vault.example.com/api/providers/oauth/callback` |
 | `SAND_GOOGLE_CLIENT_ID`, `SAND_GOOGLE_CLIENT_SECRET` | `sand serve` | Your Google OAuth app, so sign-in skips asking for one |
 | `SAND_MICROSOFT_CLIENT_ID`, `SAND_MICROSOFT_CLIENT_SECRET` | `sand serve` | The same for OneDrive (the secret is optional) |
@@ -57,7 +57,7 @@ SAND only has to allow a 64 MB request body for this.
 | `SAND_BOX_CLIENT_ID`, `SAND_BOX_CLIENT_SECRET` | `sand serve` | The same for Box |
 | `SAND_ZOHO_CLIENT_ID`, `SAND_ZOHO_CLIENT_SECRET` | `sand serve` | The same for Zoho WorkDrive |
 | `SAND_PROTON_STATE_DIR` | `protoncli` backend | Root for each Proton account's client cache and transient session. Defaults to `<user cache dir>/sand/proton`, which a sandboxed service cannot write to. The quick-start unit sets `/var/lib/sand/proton` |
-| `SAND_APP_BRIDGE`, `SAND_APP_BRIDGE_TOKEN` | `sand serve` inside the Android app (earlier versions) | Set by the app, not by hand: where its bridge to Proton Drive listens on loopback, and the token it requires. Their presence makes Proton Drive accounts go through the app. Current versions of the app run no server and set neither |
+| `SAND_APP_BRIDGE`, `SAND_APP_BRIDGE_TOKEN` | `sand serve` inside the Android app | Set by the app, not by hand: where its bridge to Proton Drive listens on loopback, and the token it requires. Their presence makes Proton Drive accounts go through the app |
 | `SAND_SMART_REPORT` | `sand serve`, `sand smart-scan` | The SMART report path. Default `/var/lib/sand/smart.json` |
 | `GOMEMLIMIT` | `sand serve` | If set, it is obeyed. Otherwise the server sets the Go memory limit to 85% of what the cgroup (or the machine) allows |
 | `GIT_SSH_COMMAND` | git mirroring | If set, it is used as is. Otherwise git runs ssh with `-o BatchMode=yes`, so it never prompts |

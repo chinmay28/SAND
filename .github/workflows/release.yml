@@ -143,9 +143,9 @@ jobs:
           fi
           cp "${apks[0]}" ../../dist/sand-tv.apk
 
-      # The SAND Vault phone app: the thin client, and the native vault for
-      # "Run on this phone" (no server inside). Also under a name that never
-      # changes.
+      # The SAND Vault phone app, which carries this release's sand server
+      # for its full-stack mode, so it is built after the web client above.
+      # Also under a name that never changes.
       - name: Build sand-vault.apk
         if: steps.notes.outputs.release == 'true'
         working-directory: apps/android

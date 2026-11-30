@@ -1,10 +1,13 @@
 package com.sandvault.app
 
+import android.Manifest
 import android.annotation.SuppressLint
 import android.content.ActivityNotFoundException
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.net.http.SslError
+import android.os.Build
 import android.os.Bundle
 import android.os.Message
 import android.view.View
@@ -27,6 +30,7 @@ import androidx.activity.OnBackPressedCallback
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -38,12 +42,11 @@ import com.sandvault.app.core.BackPress
 import com.sandvault.app.core.Navigation
 import com.sandvault.app.core.NavigationPolicy
 import com.sandvault.app.core.Origin
-import com.sandvault.app.phone.PhoneActivity
+import com.sandvault.app.core.ServerState
 
 /**
- * "Connect to a server": the vault's own web interface, in a web view, from
- * the server the settings name. (The launcher lands here; "Run on this
- * phone" is the native app, PhoneActivity, and this hands over to it.)
+ * The app: the vault's own web interface, in a web view, from whichever
+ * server the settings name — another machine's, or the one on this phone.
  *
  * Everything SAND Vault does in a browser it does here, because it is the
  * same page: creating a vault, importing a recovery kit (as a new vault, or
@@ -66,6 +69,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var fullscreen: FrameLayout
 
     private var bridge: PageBridge? = null
+    private var unobserve: (() -> Unit)? = null
     private var loaded = false
     private var customView: View? = null
     private var customViewCallback: WebChromeClient.CustomViewCallback? = null
@@ -84,6 +88,8 @@ class MainActivity : AppCompatActivity() {
         cb.onReceiveValue(uris)
     }
 
+    private val askNotifications = registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
@@ -94,12 +100,6 @@ class MainActivity : AppCompatActivity() {
             finish()
             return
         }
-        if (config.mode == AppMode.ON_PHONE) {
-            startActivity(PhoneActivity.open(this))
-            finish()
-            return
-        }
-        Shortcuts.update(this)
 
         setContentView(R.layout.activity_main)
         web = findViewById(R.id.web)
@@ -141,7 +141,11 @@ class MainActivity : AppCompatActivity() {
         }
         origin = o
         setUpWebView(o)
-        load()
+
+        when (config.mode) {
+            AppMode.ON_PHONE -> startOnPhone()
+            else -> load()
+        }
     }
 
     override fun onResume() {
@@ -152,24 +156,64 @@ class MainActivity : AppCompatActivity() {
         // Back from settings with something changed.
         val before = config
         config = now
-        if (now.mode == AppMode.ON_PHONE) {
-            startActivity(PhoneActivity.open(this))
-            finish()
-            return
+        when {
+            now.mode == AppMode.REMOTE && before.mode == AppMode.ON_PHONE -> LocalServer.stop(this)
+            now.mode == AppMode.ON_PHONE && before.serverChanged(now) -> LocalServer.restart(this)
         }
         if (now.origin().getOrNull() != origin || now.mode != before.mode) recreate()
     }
 
     override fun onDestroy() {
+        unobserve?.invoke()
         bridge?.close()
         if (::web.isInitialized) {
             (web.parent as? ViewGroup)?.removeView(web)
             web.destroy()
         }
+        // Leaving the app (not turning the phone): the server goes too,
+        // unless it was asked to keep running.
+        if (isFinishing && ::config.isInitialized && config.mode == AppMode.ON_PHONE && !store.load().keepRunning) {
+            LocalServer.stop(this)
+        }
         super.onDestroy()
     }
 
-    private fun retry() = load()
+    // --- the vault on this phone ---
+
+    private fun startOnPhone() {
+        if (!LocalServer.available(this)) {
+            showProblem(getString(R.string.setup_phone_unavailable), null, retry = false)
+            return
+        }
+        if (Build.VERSION.SDK_INT >= 33 &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            askNotifications.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+        showWaiting(getString(R.string.starting_server))
+        unobserve = LocalServer.observe { s -> runOnUiThread { onServerState(s) } }
+        LocalServer.start(this)
+    }
+
+    private fun onServerState(s: ServerState) {
+        if (isFinishing || isDestroyed) return
+        when (s) {
+            is ServerState.Running -> if (!loaded) load() else hideStatus()
+            is ServerState.Starting -> if (!loaded) showWaiting(getString(R.string.starting_server))
+            is ServerState.Restarting -> showWaiting(getString(R.string.restarting_server))
+            is ServerState.Failed -> showProblem(getString(R.string.server_failed), s.logTail.takeLast(3_000), retry = true)
+            is ServerState.Stopped -> Unit
+        }
+    }
+
+    private fun retry() {
+        if (config.mode == AppMode.ON_PHONE && LocalServer.state !is ServerState.Running) {
+            showWaiting(getString(R.string.starting_server))
+            LocalServer.restart(this)
+        } else {
+            load()
+        }
+    }
 
     // --- the web view ---
 

@@ -16,10 +16,14 @@
     <string name="setup_found_item">%1$s — %2$s</string>
     <string name="setup_found_none">No SAND server answered. Type its address instead.</string>
     <string name="setup_phone_title">Run the vault on this phone</string>
-    <string name="setup_phone_body">SAND Vault as a native app: the index, the keys and the clouds, on this phone, in the same format a server writes. Create a new vault or restore one from a recovery kit on the next screen.</string>
+    <string name="setup_phone_body">The whole of SAND Vault runs here: the index, the keys and the clouds. Create a new vault, restore one from a recovery kit, or open a vault that already runs on another machine as a second machine — all from the next screen.</string>
+    <string name="setup_phone_unavailable">This build of the app, or this phone\'s processor, has no vault server in it. Connect to a server instead.</string>
     <string name="setup_continue">Continue</string>
 
     <!-- Main screen -->
+    <string name="starting_server">Starting the vault on this phone…</string>
+    <string name="restarting_server">The vault stopped. Starting it again…</string>
+    <string name="server_failed">The vault on this phone would not start.</string>
     <string name="connecting">Connecting to %1$s…</string>
     <string name="cannot_reach">Cannot reach %1$s</string>
     <string name="bad_certificate">%1$s has a certificate this phone does not trust. Install its CA in Android\'s settings, or connect over http on your own network.</string>
@@ -34,24 +38,47 @@
     <string name="share_with">Share</string>
 
     <!-- Notifications -->
+    <string name="channel_server">Vault on this phone</string>
     <string name="channel_downloads">Downloads</string>
+    <string name="notify_server_running">Your vault is running on this phone</string>
+    <string name="notify_server_local">Only this phone can reach it.</string>
+    <string name="notify_server_shared">Open http://%1$s:%2$d on another device on this network.</string>
+    <string name="notify_stop">Stop</string>
 
     <!-- Settings -->
     <string name="pref_cat_mode">How the app reaches your vault</string>
     <string name="pref_mode_switch">Run the vault on this phone</string>
-    <string name="pref_mode_summary_phone">The native app: the index, the keys and the clouds are all on this phone. Turn off to open a vault that runs on another machine; the phone\'s vault stays as it is.</string>
-    <string name="pref_mode_summary_remote">Thin client: the vault runs on another machine and this phone opens it. Turn on to use the vault on this phone; the server\'s address is kept.</string>
+    <string name="pref_mode_summary_phone">Full stack: the index, the keys and the clouds are all on this phone. Turn off to open a vault that runs on another machine.</string>
+    <string name="pref_mode_summary_remote">Thin client: the vault runs on another machine and this phone opens it. Turn on to run the whole vault here.</string>
     <string name="pref_cat_remote">Server on another machine</string>
     <string name="pref_address">Server address</string>
     <string name="pref_find">Find servers on this network</string>
     <string name="pref_find_summary">Lists the SAND servers that answer on this Wi-Fi.</string>
     <string name="pref_cat_phone">Vault on this phone</string>
+    <string name="pref_port">Port</string>
+    <string name="pref_share">Serve other devices on this network</string>
+    <string name="pref_share_summary_off">Only this phone can open the vault.</string>
+    <string name="pref_share_summary_on">Laptops, SAND TV and other phones on this network can open it, with the vault password. The connection is not encrypted.</string>
+    <string name="pref_keep">Keep running when the app is closed</string>
+    <string name="pref_keep_summary">Uploads, checks and repairs carry on, and other devices can still reach it. Shows a notification while it runs.</string>
     <string name="pref_machine">Machine name</string>
-    <string name="pref_machine_summary">The name the vault on this phone writes its index under, and your other machines list it as: %1$s</string>
+    <string name="pref_machine_summary">What your other machines list this phone as: %1$s</string>
+    <string name="pref_status">Server</string>
+    <string name="pref_restart">Restart the server</string>
+    <string name="pref_log">Server log</string>
+    <string name="pref_log_summary">What the vault on this phone has said lately.</string>
+    <string name="pref_stop">Stop the server now</string>
     <string name="pref_cat_about">About</string>
     <string name="pref_version">Version</string>
     <string name="setup_version">Version %1$s</string>
     <string name="pref_data">Where the vault is kept</string>
     <string name="pref_data_summary">In this app\'s private storage. Uninstalling the app deletes it — export a recovery kit first.</string>
+
+    <string name="status_stopped">Stopped</string>
+    <string name="status_starting">Starting…</string>
+    <string name="status_running">Running %1$s at %2$s</string>
+    <string name="status_restarting">Exited (status %1$d), restarting</string>
+    <string name="status_failed">Not running: exited with status %1$d. See the server log.</string>
+    <string name="status_unavailable">No vault server in this build</string>
 
 </resources>

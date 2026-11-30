@@ -8,14 +8,17 @@ class SandApp : Application() {
     override fun onCreate() {
         super.onCreate()
         val nm = getSystemService(NotificationManager::class.java)
-        // The channel the Go server on the phone used, before that mode was native.
-        nm.deleteNotificationChannel("server")
+        nm.createNotificationChannel(
+            NotificationChannel(CHANNEL_SERVER, getString(R.string.channel_server), NotificationManager.IMPORTANCE_LOW)
+                .apply { setShowBadge(false) },
+        )
         nm.createNotificationChannel(
             NotificationChannel(CHANNEL_DOWNLOADS, getString(R.string.channel_downloads), NotificationManager.IMPORTANCE_LOW),
         )
     }
 
     companion object {
+        const val CHANNEL_SERVER = "server"
         const val CHANNEL_DOWNLOADS = "downloads"
     }
 }

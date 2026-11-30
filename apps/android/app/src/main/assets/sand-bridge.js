@@ -141,8 +141,7 @@
 
   window.sandApp = Object.freeze({
     platform: 'android',
-    // "remote": the vault is on another machine. ("on_phone" was the server the
-    // app used to run on the phone; that mode is native now and loads no page.)
+    // "remote": the vault is on another machine; "on_phone": it is this phone.
     mode: "__SAND_MODE__",
     openSettings: function () { return call({ t: 'settings' }) },
     // Gives Back to fn until the returned function is called.

@@ -1,20 +1,18 @@
 # SAND Vault on Android
 
 The SAND Vault app puts your vault on an Android phone. It works one of two
-ways, and you can switch between them at any time, in one tap:
+ways, and you can switch between them at any time in the app's settings:
 
 | Mode | What runs where | Use it when |
 |---|---|---|
-| **Connect to a server** (thin client) | The vault runs on another machine — a Raspberry Pi, a desktop, a server. The phone opens its web interface, as a browser would. | You already run SAND Vault somewhere, and want all of it on your phone. |
-| **Run the vault on this phone** (native) | SAND Vault runs on the phone as a native app: the vault file, the keys, the connections to your clouds, and the screens. No server, no web page. | You want a vault with no other machine, or a vault in your pocket for when home is out of reach. |
+| **Connect to a server** (thin client) | The vault runs on another machine — a Raspberry Pi, a desktop, a server. The phone opens it, as a browser would. | You already run SAND Vault somewhere, and want it on your phone. |
+| **Run the vault on this phone** (full stack) | The whole of SAND Vault runs on the phone: the index, the keys, the connections to your clouds, and the web interface. | You want a vault with no other machine, a second machine for a vault you already have, or a vault in your pocket for when home is out of reach. |
 
-The thin client is the vault's own web interface, so everything the browser app
-does it does. The native app does the day-to-day — unlock, browse, upload,
-download, share, preview, delete, accounts, recovery kits — in the same format a
-server writes, so a vault made on the phone opens on a server and a server's
-recovery kit opens on the phone. What it does not do yet is
-[listed below](#not-in-the-phone-app-yet). How it works inside is in
-[the app's design](../design/android.md).
+Either way the app shows the vault's own web interface, so everything the
+browser app does, the phone app does: create a vault, unlock it, connect clouds,
+upload, download, previews, films and VLC, folder tools, maintenance, sub
+vaults, recovery kits, Sandy. This page covers what is different on a phone.
+How it works inside is in [the app's design](../design/android.md).
 
 ## Install the app
 
@@ -27,9 +25,11 @@ https://github.com/chinmay28/SandHarbor/releases/latest/download/sand-vault.apk
 
 Open that address on the phone, download the APK, and open it. Android asks once
 to let your browser install apps; allow it. A newer release installs over the
-old one, keeping your settings and the vault on the phone.
+old one, keeping your settings and, in full-stack mode, your vault.
 
-It needs Android 10 or newer, on any processor.
+It needs Android 10 or newer. Full-stack mode needs a 64-bit ARM phone (nearly
+every phone sold since 2017); on any other, the app is a thin client only and
+says so.
 
 ## The first screen
 
@@ -41,126 +41,96 @@ The app asks where your vault is.
   SAND TV uses, so the server must not have been started with
   `--tv-discovery-port 0`). An address with no `http://` or `https://` means
   `http://` on SAND's own port, 8123.
-- **Run the vault on this phone.** You land on the phone's lock screen. With no
-  vault yet there are two ways in:
-  - **Create a new vault** — a new, empty vault under a password you choose.
+- **Run the vault on this phone.** The vault starts on the phone, and you land
+  on its lock screen, with three ways in:
+  - **Create your vault** — a new, empty vault.
   - **I have a recovery kit** — restore a vault from its
-    [recovery kit](recovery.md#importing-a-kit): pick the kit's zip, type its
-    recovery code (or the vault password, for a kit made with it), and choose
-    a password for the vault on the phone. Every cloud the kit carries comes
-    back connected under the ID it had, and the newest copy of the index on
-    those clouds is taken, so an old kit still comes back current. Opening a
-    kit costs about a second and half a gigabyte of memory, by design.
+    [recovery kit](recovery.md#importing-a-kit), every cloud reconnected.
+  - **I have a recovery kit**, with *The vault is still running on another
+    machine — open it here too* ticked — open a vault that already runs
+    elsewhere on this phone as well, as a
+    [second machine](vault-management.md#opening-the-vault-on-several-machines).
+    Use the vault's own password. Changes travel between the machines through
+    the clouds, and the phone appears under *Machines* on the other one after
+    its first pull.
 
-## Switching between the two
+  Pick the kit's zip in the file picker: from Downloads, from a USB stick, or
+  from a cloud's own app such as Drive.
 
-Each mode keeps its own state — the phone's vault and the server's address —
-and switching never moves or deletes either.
+## Switching modes and other settings
 
-- **From the phone's vault:** the menu (⋮) has **Use the server at …** (or
-  **Use a server**, when no address is set yet). The lock screen has the same
-  button.
-- **From the server's page:** **⚙ App settings** (in the vault's header, and on
-  its lock screen) opens the app's settings, whose first switch is **Run the
-  vault on this phone**.
-- **From the launcher:** long-press the app's icon: **Switch to phone** or
-  **Switch to server**, whichever you are not in.
+The app's settings are behind the **⚙** button in the vault's header (and
+**⚙ App settings** on the lock screen), and also behind a long press on the
+app's icon, which works whatever the server offers — an older server's page has
+no ⚙ button.
 
-Switching to a server with no address set yet opens the address screen first;
-**Continue** there switches, **Back** leaves the phone's vault as it was. The
-mode you are in is always shown: the phone's vault says *On this phone · name*
-under its title.
+| Setting | Mode | What it does |
+|---|---|---|
+| Run the vault on this phone | both | The switch at the top of the settings. On: full stack. Off: thin client, opening a server on another machine — if no address is set yet, the app asks for one as you switch. Each mode keeps its own settings, so switching back finds them as you left them. |
+| Server address, Find servers | thin client | Which server the app opens. |
+| Serve other devices on this network | full stack | Off: only this phone can reach its vault. On: a laptop's browser, SAND TV or another phone on the same Wi-Fi can open it at `http://<phone's address>:8123`, with the vault password. The connection is not encrypted, as with any SAND server on plain HTTP. |
+| Keep running when the app is closed | full stack | Off: the vault stops when you leave the app. On: uploads carry on, and other devices can still reach it; a notification says it is running and has a **Stop** button. |
+| Machine name | full stack | What your other machines list this phone as. The phone's own name unless you change it. |
+| Port | full stack | 8123 unless another app on the phone has it. |
+| Server log, Restart, Stop | full stack | What the vault on the phone has said lately, and control over it. |
 
-## The vault on the phone
+Switching mode leaves the other mode's vault alone: switching a phone that runs
+its own vault to a thin client stops that vault but does not delete it, and
+switching back opens it again.
 
-- **Accounts** (⋮ › Accounts) lists the vault's clouds and says which ones the
-  phone can reach. **Connect** adds one:
-  - **Google Drive** and **Dropbox**, signed in through the phone's browser
-    with your own OAuth app, as on a server — SAND ships no client ID. Create
-    the app (the form says where), add the redirect address it shows,
-    `http://127.0.0.1:8123/api/providers/oauth/callback`, and type its client
-    ID and secret. After signing in the browser comes back to the app by
-    itself; if it is left on a page that does not load, paste that page's
-    address into the form instead.
-  - **S3-compatible storage** (Amazon S3, R2, B2, Wasabi, MinIO, …) and
-    **WebDAV / Nextcloud**, with the same settings as on a server.
-  - **A folder you pick** (phone storage, an SD card, a USB drive, through
-    Android's picker), or **a folder in the app** — private to SAND Vault, and
-    deleted with the app, so pair it with real clouds.
+## Files on a phone
 
-  Accounts a server connected (OneDrive, Box, SFTP, Proton Drive, …) stay in
-  the vault and are listed as not used here; files with enough parts on the
-  clouds the phone does reach still read.
-- **Uploading.** **Upload** opens Android's file picker; pick several at once.
-  Before they go up you choose the clouds and the code: no clouds chosen means
-  the vault's default, or three picked for each file; three give 2-of-3, six
-  give 4-of-6, and any k-of-n can be named — the same rules as the web upload
-  form, with strict placement never putting two shards of a file on one cloud.
-- **A file's sheet** (tap it): **Preview** for pictures, **Save to Downloads**
-  (into *Downloads/SAND Vault*), **Share**, **Rename** and **Delete**, which
-  erases its parts from every cloud. Every download is rebuilt from the first
-  shards to arrive and held to the file's SHA-256 before it is saved.
-- **The index on your clouds.** Every change is copied, encrypted, to each
-  cloud the phone reaches as `manifest.sand`, exactly as a server does, so your
-  password alone recovers the vault on any machine.
-- **Locking.** ⋮ › Lock, or after half an hour out of sight.
+- **Uploading.** The vault's upload button opens Android's file picker, which
+  reaches the phone's storage and any cloud app that offers files (Drive,
+  Dropbox, a USB stick). Pick several at once. Picking a whole folder is not
+  something Android's picker offers; upload its files instead.
+- **Downloading.** A file's Download button opens the share sheet, as it does in
+  a phone's browser, because on a phone a file is usually on its way to another
+  app. **Save to Downloads** is first in the sheet. Files saved there, and
+  folders downloaded as a zip, land in *Downloads/SAND Vault*.
+- **Films.** A film plays in the app, full screen when you ask. **Open in VLC**
+  hands it to the VLC app, as from Chrome.
+- **Signing in to a cloud** (Google Drive, OneDrive, Dropbox, …) opens the
+  phone's browser, because Google and others refuse to sign in inside an app.
+  Sign in, then come back to the app: it notices the new account by itself. In
+  full-stack mode the provider sends the browser back to
+  `http://127.0.0.1:8123/api/providers/oauth/callback`, which is the phone's own
+  vault; if you use your own OAuth app, allow that address as a redirect, as for
+  any machine reached at 127.0.0.1.
 
-### A vault that was already on the phone
-
-Earlier versions ran the Go server inside the app for this mode. The vault it
-kept is the same file in the same format, so the native app opens it with the
-same password: nothing to do. Its local-folder accounts are still this phone's,
-under the same machine name. The two exceptions:
-
-- **Proton Drive** accounts connected through the app are not in the native app
-  yet; their files read from your other clouds where those hold enough parts.
-- A vault the app says it **cannot read** (written by a newer SAND) needs a
-  recovery kit: export one from the version that wrote it, or from a server
-  that shares the vault, and import it here.
-
-### Not in the phone app yet
-
-Everything below works on a SAND server; connect to one from the menu. The
-app's **About** screen carries the same list.
-
-- Maintenance and repair: health checks, the deep check, stray and lost parts,
-  reattaching shards.
-- Snapshots, sub vaults and replicas (a file's replica is erased with it, but
-  none is made).
-- Changing the password, paced re-encryption and reclaiming an inherited key.
-- Opening a vault that runs elsewhere as a **second machine**, and merging two
-  indexes that both changed. The phone takes a newer index another machine
-  wrote; when both have changed, a SAND server that shares the vault merges
-  them and the phone picks the result up.
-- Exporting a recovery kit (importing one works).
-- Sandy, the assistant.
-- Streaming, films and the VLC hand-off, folder art and thumbnails.
-- Git mirrors, the WebDAV share and drive mounts.
-- Serving other devices, SAND TV included.
-- Files stored before chunking: convert them on a server.
-- Moving or re-coding files between clouds, folder uploads, organizing and date
-  fixing.
-- OneDrive, Box, SFTP, Proton Drive, iCloud and the other backends.
-
-### What to know
+## Full stack: what to know
 
 - **Where the vault lives.** In the app's private storage, which no other app
   can read and Android's backups leave out. **Uninstalling the app deletes the
   vault file.** Your files are on your clouds and survive that, and every cloud
   carries an encrypted copy of the index, so your password recovers the vault
-  ([recovery](recovery.md#recovering-from-your-accounts)).
-- **Big files** go up and come down a chunk at a time; keep the app open (or the
-  phone charging) for large uploads.
+  ([recovery](recovery.md#recovering-from-your-accounts)) — but export a
+  [recovery kit](recovery.md#recovery-kit) first, and keep it off the phone.
+- **Local-folder accounts** are folders inside the app's own storage, so they
+  vanish with the app. Use real clouds on a phone.
+- **Proton Drive** works through Proton's own Drive SDK inside the app,
+  signing in with a link to Proton's page; the `proton-drive` client a Linux
+  server uses does not run on Android. A Proton account the vault already has
+  from another machine shows **Sign in here**: each machine signs in for
+  itself, and then reads the same parts. See
+  [Proton Drive](accounts.md#one-account-every-machine).
+- **No background work.** The phone never runs the vault's standing
+  instructions: replication, scheduled checks and repairs, the re-encryption
+  after a password change, or pruning. The vault's primary does that, usually
+  a computer that stays on; see
+  [one machine does the background work](vault-management.md#opening-the-vault-on-several-machines).
+  A check or repair you start by hand on the phone still runs there.
+- **When the phone sleeps**, Android slows down background work, even with *Keep
+  running* on. Big uploads go fastest with the screen on or the phone charging.
 - **Mobile data.** The vault talks to your clouds over whatever network the
-  phone has.
+  phone has. Uploading and repairing a large folder can use a lot of it.
+- **A second machine.** Local folders on the other machine show as *on
+  study-pc* on the phone, and files whose parts are only there are greyed out,
+  as for any [second machine](vault-management.md#opening-the-vault-on-several-machines).
+  After a password change on one machine, the other rejoins from a fresh kit.
 
 ## Thin client: what to know
 
-- **Files.** The page's upload opens Android's file picker. A file's Download
-  opens the share sheet, with **Save to Downloads** first; files saved there,
-  and folders downloaded as a zip, land in *Downloads/SAND Vault*. Films play in
-  the app; **Open in VLC** hands one to VLC. Signing in to a cloud opens the
-  phone's browser, because Google and others refuse to sign in inside an app.
 - **HTTPS with a private certificate.** If your server's certificate is from
   your own CA, install that CA in Android (*Settings › Security › Encryption &
   credentials › Install a certificate › CA certificate*); the app trusts it. A
@@ -175,8 +145,7 @@ app's **About** screen carries the same list.
 
 | Symptom | What to do |
 |---|---|
-| An account says *not used here* | It is a backend the phone app has no client for yet, or a local folder on another machine. Its files read from the other clouds. |
-| *Wrong password* for a vault you know | The password is the vault's own; a recovery code opens only a kit. |
-| *That code has a typo in it* | A recovery code is 25 characters; the last one checks the rest. `I`/`L` read as `1` and `O` as `0`. |
-| Google says the redirect does not match | Add `http://127.0.0.1:8123/api/providers/oauth/callback` to your OAuth client's redirect URIs. |
-| The ⚙ button is missing on a server's page | The server is older than the app. Long-press the app's icon and pick **Settings**. |
+| *The vault on this phone would not start*, with a log | Another app may hold the port: change **Port** in settings. Otherwise share the log (**Server log › Share**) with a bug report. |
+| Every cloud shows as unreachable on the phone's vault | The phone has no network, or a VPN reports no DNS servers; the vault then asks 1.1.1.1 and 8.8.8.8. Check the server log for DNS errors. |
+| The ⚙ button is missing | The server is older than the app. Long-press the app's icon and pick **Settings**. |
+| A sign-in page says the browser is not supported | It opened inside the app instead of the browser. Update the app. |

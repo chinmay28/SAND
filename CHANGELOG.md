@@ -10,50 +10,6 @@ Each section below is the body of the corresponding GitHub release. A heading
 must name the tag exactly — a tag whose commit builds a different version is a
 tag that shouldn't be published.
 
-## Unreleased
-
-### SAND Vault for Android: "Run on this phone" is a native app
-
-The phone's own vault no longer runs the `sand` server inside the app behind a
-web page. It is a native Android app: the vault file, the keys and the whole
-pipeline — zstd, k-of-n Reed–Solomon, AES-256-GCM per part, placement across
-your clouds, the index copy on every account — implemented a second time in
-Kotlin, in exactly the format the server writes, with new Compose screens in
-the web interface's colours. "Connect to a server" is unchanged.
-
-- **What it does:** create a vault or restore one from a recovery kit; unlock;
-  browse folders; upload from the file picker, choosing the clouds and the
-  k-of-n; save to *Downloads/SAND Vault*, share, preview pictures, rename,
-  delete; connect Google Drive and Dropbox (your own OAuth app, signed in
-  through the browser), S3-compatible storage, WebDAV, a folder you pick or one
-  inside the app; take a newer index another machine wrote.
-- **What it does not do yet** is listed in the app's About screen and in
-  [the guide](docs/guide/android.md#not-in-the-phone-app-yet): maintenance and
-  repair, snapshots, sub vaults, replicas, password changes and re-encryption,
-  joining as a second machine, kit export, Sandy, streaming and films, git
-  mirrors, the WebDAV share, serving other devices or SAND TV, and the backends
-  other than the five above (Proton Drive included). All of it still works on a
-  server.
-- **Proof that the two agree:** the Go code writes test vectors — every
-  primitive, a whole vault on six accounts at three widths, a recovery kit —
-  that the Kotlin tests must read byte for byte, and the Kotlin tests write
-  vaults that the Go tests must open and read back to every file's SHA-256. CI
-  regenerates both sets on every run and checks each side against the other.
-- **Switching** is one tap from either mode: the phone app's menu, the settings
-  switch, or a long press on the app's icon (*Switch to phone* / *Switch to
-  server*). Each mode keeps its own state; switching never moves or deletes
-  anything.
-- **A vault already on the phone** (made by the server the app used to run) is
-  the same file in the same format, and opens with the same password, with
-  nothing to do. Proton Drive accounts connected through the app are not in the
-  native app yet. If the app ever says it cannot read the vault file, export a
-  recovery kit from the version of SAND that wrote it, or from a server that
-  shares the vault, and import that.
-- **Smaller APK, no server inside:** `libsand.so`, the foreground service, its
-  supervisor, the DNS watcher and the Proton Drive SDK are gone, and the app's
-  build no longer needs Go. The app runs on every Android processor, 32-bit
-  included.
-
 ## v2026.11.265
 
 **Downloads:** `sand-v2026.11.265-linux-arm64` (the server),

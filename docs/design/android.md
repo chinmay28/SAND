@@ -1,51 +1,104 @@
 # SAND Vault for Android
 
-The Android app (`apps/android`) has two modes. **Connect to a server** is the
-vault's own web interface in a web view, in front of a server on another
-machine. **Run on this phone** is a native app: a second implementation of the
-vault format in Kotlin, with Compose screens, and no server and no web view at
-all. This page is how both are put together and why. Using the app is in the
+The Android app (`apps/android`) is the vault's own web interface in a web
+view, in front of one of two servers: a server on another machine (thin
+client), or the real `sand` server running on the phone (full stack). This page
+is how it is put together and why. Using it is in the
 [guide](../guide/android.md).
 
 ```
- ┌──────────────────────────── the phone ─────────────────────────────┐
- │  Connect to a server                 Run on this phone              │
- │  MainActivity                        PhoneActivity (Compose)        │
- │   WebView ── the server's web UI      Lock · Browse · Accounts ·    │
- │     ▲ sand-bridge.js                  About                         │
- │     │ SandAndroid ⇄ PageBridge          │                           │
- │     │ save, share, settings           PhoneModel ── VaultEngine     │
- │     │                                   (:core, plain Kotlin)       │
- │     │                                   vault.sand · manifest.sand  │
- │     │                                   parts · placement · kits    │
- └─────┼───────────────────────────────────┼───────────────────────────┘
-       ▼                                   ▼
-  http(s)://server               the clouds (Drive, Dropbox, S3, WebDAV, folders)
+ ┌──────────────────────── the phone ─────────────────────────┐
+ │  MainActivity                                               │
+ │   WebView ── the vault's web UI, from Origin only           │
+ │     ▲  sand-bridge.js (document start, Origin only)          │
+ │     │  SandAndroid ⇄ PageBridge: save, share, settings       │
+ │     │                                                       │
+ │     │ thin client            full stack                     │
+ │     │     │                http://127.0.0.1:8123            │
+ │     │     │                     ▲                           │
+ │     │     │   ServerService ── ServerSupervisor ── libsand.so serve
+ │     │     │   (foreground)       restart, log    (the sand binary)
+ │     │     │                     ▲  SAND_DNS_FILE ← DnsWatcher
+ └─────┼─────┼─────────────────────┼───────────────────────────┘
+       │     ▼                     ▼
+       │  http(s)://server       clouds
 ```
 
-## Two modes, and switching
+## One interface, two servers
 
-`SetupActivity` is the first screen: two cards and Continue. The choice is
-`AppConfig.mode` in `ConfigStore`; both modes' settings sit side by side (the
-server's address, the phone's machine name), so a switch keeps both.
+The browser app already does everything: creating a vault, the lock screen's
+recovery-kit import (as a new vault or a second machine), connecting clouds,
+uploads, previews, streaming, every folder tool. A native client would have to
+be written again for each of those, and would fall behind the moment the web
+client gained something. So the app does not reimplement the vault: it shows
+the server's page, and adds only what a web view lacks.
 
-Every switch — the phone app's menu and lock screen, the settings switch, the
-launcher's dynamic shortcut (`Shortcuts`, `SwitchModeActivity`) — goes through
-`core/ModeSwitch`: to the phone always applies; to a server applies when an
-address is set, and otherwise opens the address screen
-(`SetupActivity.askForServer`), where only Continue switches and Back changes
-nothing. A switch never deletes or moves data.
+Thin client and full stack differ in one thing, the origin the web view opens:
+the configured server, or `http://127.0.0.1:<port>`. Everything else — the
+bridge, downloads, the share sheet, navigation rules — is the same code keyed on
+that origin. Each origin has its own cookies and storage in the web view, so
+switching mode never mixes the two vaults' sessions.
 
-## The thin client
+## The server on the phone
 
-`MainActivity` shows the configured server's page and adds only what a web view
-lacks. Unchanged from before the native mode:
+**The binary.** Full stack runs the real `sand`, cross-compiled by the app's
+Gradle build (`buildSandServer-<abi>`, before `preBuild`) and packaged as
+`lib/arm64-v8a/libsand.so`. Android lets an app execute files only from its
+native library directory, and only if they are installed as files rather than
+mapped from the APK, hence the `lib*.so` name and
+`packaging.jniLibs.useLegacyPackaging`. `-PsandServer=false` builds a thin
+client without Go.
 
-**The page bridge.** A web view has no Downloads and no share sheet, and nothing
-outside the page can read a `blob:` address — which is how the page hands over
-every rebuilt file. `assets/sand-bridge.js` is added to the page at document
-start and turns the page's two ways of handing over a file into messages on an
-object the web view injects, `SandAndroid`:
+`GOOS=android GOARCH=arm64` with no cgo, which Go supports: the runtime then
+stays inside Android's seccomp filter and reads the system's time zone
+database. The x86_64 emulator has no cgo-free `android` port, so
+`-PsandServerAbis=arm64-v8a,x86_64` adds a static `linux/amd64` build with the
+zone database built in (`-tags timetzdata`). 32-bit ARM is left out: its
+`android` port needs cgo, and full-stack mode is not worth the NDK for the few
+32-bit phones left.
+
+**What Android lacks.** Go assumes two files a Linux distribution provides:
+
+- `/etc/resolv.conf`. Without it Go's resolver asks `127.0.0.1:53`, and every
+  cloud is unreachable. The app's `DnsWatcher` writes the current network's DNS
+  servers to a file on every network change and names it in `SAND_DNS_FILE`;
+  [`internal/hostenv`](../../internal/hostenv) installs a resolver that re-reads
+  it when it changes and sends each query to those servers in turn. `SAND_DNS`
+  (1.1.1.1 and 8.8.8.8) is asked only while the phone names none.
+- The local zone. Go on Android always starts in UTC; `SAND_TZ` carries the
+  phone's zone, so *daily at 03:00* means 03:00 where the phone is.
+
+Both are environment variables read at startup by `cmd/sand` and do nothing
+when unset, so the binary is the same `sand` everywhere else.
+
+The rest of the environment points Go at the app's own directories (`HOME`,
+`TMPDIR`, `XDG_*`, which would otherwise be `/sdcard` and `/data/local/tmp`)
+and sets `SAND_INSTANCE` to the phone's name: every Android app sees the
+hostname `localhost`, and two machines of one name are refused.
+`core/ServerLaunch.kt` is the whole command line and environment, tested on
+its own.
+
+**Keeping it running.** `ServerService` is a foreground service of type
+`specialUse` that owns one `ServerSupervisor`. The supervisor starts the
+process, waits for `/api/health`, restarts it with backoff if it exits (and
+leaves it down after five exits in two minutes, with the log's tail), and
+stops it with SIGTERM — which `sand` answers by locking the vault and finishing
+its index write — before SIGKILL. A server an earlier run left behind (the app
+killed, its child not) is found in `/proc` by its program path and ended before
+a new one starts. The server stops with the app unless *Keep running* is on,
+and stops when the task is swiped away under the same rule.
+
+**Binding.** Loopback by default, with discovery off: only this phone's apps
+can reach it. *Serve other devices* binds `0.0.0.0` and answers SAND TV's
+discovery broadcast, which is what makes a phone a server for a TV.
+
+## The page bridge
+
+A web view has no Downloads and no share sheet, and nothing outside the page
+can read a `blob:` address — which is how the page hands over every rebuilt
+file. `assets/sand-bridge.js` is added to the page at document start (before
+the page's own scripts) and turns the page's two ways of handing over a file
+into messages on an object the web view injects, `SandAndroid`:
 
 | Page does | Bridge sends | App does |
 |---|---|---|
@@ -55,176 +108,61 @@ object the web view injects, `SandAndroid`:
 | ⚙ App settings | `settings` | opens the settings screen |
 
 It also defines `window.sandApp`, which is how the page knows to show the ⚙
-buttons (`web/src/nativeApp.js`). A file crosses in base64 chunks of 768 KB;
-`core/Transfers.kt` holds the page to what it announced and discards a transfer
-that breaks it, so a half file never lands in Downloads.
+buttons (`web/src/nativeApp.js`).
 
-**Trust.** The script and the `SandAndroid` object are given to the configured
-origin alone, and the web view checks every page and message against it. A
-`fetch` is refused unless it is on the origin.
+A file crosses in base64 chunks of 768 KB, each answered before the next is
+read, so neither side holds more than a chunk in flight. `core/Transfers.kt`
+holds the page to what it announced — chunks in order, never more bytes than
+the size it gave, exactly that many by the end — and discards a transfer that
+breaks any of those, so a half file never lands in Downloads.
 
-**Navigation.** `core/NavigationPolicy.kt` decides every navigation: the
-origin's pages and `blob:`/`data:` previews stay in the app; other `http(s)`
-addresses (a cloud's sign-in above all) go to the phone's browser; `intent:`
-addresses (VLC) are launched stripped of any component, as Chrome does;
-`javascript:`, `file:`, `content:` are refused.
+**Trust.** The script and the `SandAndroid` object are both given to the
+configured origin alone (`addDocumentStartJavaScript` and
+`addWebMessageListener` with that origin as the only rule), and the web view
+itself checks every page and message against it. A `fetch` is refused unless
+it is on the origin, and its redirects are followed only within it, so the
+session cookie never goes anywhere else.
 
-## The native app
+## Navigation
 
-### Why a second implementation
+`core/NavigationPolicy.kt` decides every navigation and every `window.open`:
 
-Running the Go server on the phone worked, but it was a server on a phone: a
-foreground service, a supervisor restarting a child process, a DNS file Android
-does not have, a cross-compile per ABI, and a web page in front of it all. The
-native app is smaller in every one of those, and the cost is the one named
-here: the vault format now has two implementations, and a security-critical
-format with two implementations is only as good as the proof that they agree.
-
-So the port is narrow and exact, and the proof is part of the build.
-
-### What is ported (`core/src/main/kotlin/…/core/vault`)
-
-| Kotlin | Go | Notes |
-|---|---|---|
-| `SandCrypto` | `internal/crypto` | Argon2id v1.3 (Bouncy Castle), AES-256-GCM (JCA), HKDF-SHA256, `DeriveChunkKey`, `DerivePurposeKey`, constant-time compare |
-| `Erasure` | `internal/splitter` | SAND's own systematic Cauchy Reed–Solomon over GF(2⁸), poly 0x11d, parity row p column j = 1/(p⊕j); the XOR code of formats 1–3 for reading |
-| `SandFile` | `internal/sandfile` | part formats 3 and 4, header as associated data; 1 and 2 (whole files) refused, as `OpenReader` refuses them |
-| `ChunkCodec`, `Zstd3` | `internal/archive`, `internal/compress` | one zstd frame per chunk (zstd-jni; Go writes with klauspost — different bytes, same format, each reads the other) |
-| `Scheme`, `Placement` | `archive/scheme.go`, `vault/placement.go`, `transfer.go` | k ≥ 2, n ≤ 255, the 2m-of-3m default family, strict/redundant, seeded selection and rotation |
-| `VaultFile`, `OpenVault` | `vault/store.go` | `vault.sand` v2–4, written as v4, atomically |
-| `Manifest`, `Entry` | `vault/manifest.go`, `merge.go`, `instance.go` | the index, with the multi-machine bookkeeping |
-| `ManifestBackup` | `vault/backup.go` | `manifest.sand`, the snapshot, the two refusals |
-| `RecoveryKit`, `KitCode` | `vault/kit*.go` | inspect, open, import as a recovery |
-| `Stores` | `internal/provider` | local folder (and a picked SAF folder), WebDAV, S3 (SigV4), Dropbox, Google Drive, OAuth token refresh |
-| `VaultEngine` | `vault/vault.go`, `transfer.go`, `chunked.go`, `reader.go`, `sync.go`, `kitimport.go` | the operations, below |
-
-**JSON is a tree, never classes.** The Go server writes many fields the phone
-has no use for (film details, automations, replication, the register, sub-vault
-inventories, retired keys, kit bookkeeping). The Kotlin side reads `vault.sand`,
-the index, account configs and snapshots as JSON objects and changes only the
-fields it means to, so nothing it does not know about is dropped. Sealed
-sections it never opens (settings, sub vaults) are carried as ciphertext. This
-is checked: a Go vault edited on the phone keeps its film-database key and every
-file the phone did not touch, read back by Go.
-
-**What the engine does.** Create; unlock (the check block, then every section);
-list a folder; make, rename, remove an empty folder; upload (SHA-256 first, then
-each chunk compressed, cut, sealed and put, committing when every chunk reached
-k distinct shards, erasing everything below that); download (each chunk a race:
-every shard asked at once, the first k that open as the right archive, chunk and
-shard number win, the whole file held to its SHA-256); delete (every part,
-replica parts too, then the row and a tombstone); add an account (defaults, the
-machine for a local folder, a ping first); disconnect an account that holds
-nothing; push the index to every account; take a newer index; import a kit.
-
-**Multi-machine.** Every write is stamped as the server stamps it: changed rows
-get `indexed_at` (and `placed_at` when their bytes moved), the clock counts the
-write under the phone's machine name, the register records the phone with
-`phone: true`, deletes leave tombstones, tombstones older than 90 days go. A
-pull takes another machine's copy when its clock is ahead of the phone's (with
-the key generations and sub-vault records it carries), and refuses one written
-under the phone's own name. What is **not** ported is the merge of two copies
-that have both changed (`combine`, 300 lines of rules): the phone keeps its own
-and pushes it, and the next server to pull merges both — tombstones and stamps
-make that safe — after which the phone takes the merged copy. That is also why
-the lock screen has no *second machine* door: a phone that cannot merge should
-not be the one starting a shared vault.
-
-**Deliberate differences.** An upload is offered only the accounts the phone can
-reach (the server offers every connected one). Disconnecting an account is
-refused while it holds parts (the server re-plans them). Pushes are debounced by
-5 s, not paced by the server's full rules.
-
-### The proof: vectors in both directions
-
-`internal/vault/androidvectors_test.go` is the contract.
-
-- **`TestWriteAndroidVectors`** (run with `SAND_ANDROID_VECTORS_OUT`) writes
-  `apps/android/core/src/test/resources/vectors/go/`: `primitives.json`
-  (Argon2id at three cost settings, HKDF chunk and purpose keys, AES-GCM with
-  associated data, erasure shards for ten k-of-n codes, klauspost zstd frames,
-  recovery codes typed four ways and three bad ones), a real vault made by the
-  Go package on six local-folder accounts — files at 2-of-3, 4-of-6 and 3-of-5,
-  an empty file, a deleted one, nested empty folders, a sealed settings section —
-  with every account's `manifest.sand`, and a recovery kit with its code.
-- **`PrimitiveVectorsTest`** and **`VaultVectorsTest`** (Kotlin) reproduce every
-  primitive byte for byte, rebuild each erasure input from every k-subset,
-  unlock the Go vault and read every file to its SHA-256 (also with two of a
-  4-of-6 file's accounts gone), open every `manifest.sand` with the password
-  alone, refuse a shard replayed at another chunk, import the kit onto an empty
-  phone, and edit the Go vault. With `-Psand.writeVectors` they write
-  `vectors/kotlin/`: a vault the phone made from nothing, and the edited Go vault.
-- **`TestReadsKotlinVectors`** (Go) opens both with the real `internal/vault`,
-  reads every file back to its SHA-256, checks deleted files are gone and
-  tombstoned, folders exist, the settings section still opens, the phone signed
-  its writes in the register and the clock, and every account's copy of the
-  index opens with the password and lists the same files.
-
-Both committed sets are tested on every run (`go test ./...`, `:core:test`), and
-`android.yml` also regenerates both into a scratch directory and runs each side
-against the other's fresh output, so a change to either implementation that
-breaks the other fails CI. Regenerating the committed sets:
-
-```bash
-SAND_ANDROID_VECTORS_OUT=apps/android/core/src/test/resources/vectors/go \
-  go test ./internal/vault -run TestWriteAndroidVectors -count=1
-cd apps/android && ./gradlew :core:test --tests '*VectorsTest*' --rerun \
-  -Psand.writeVectors=$PWD/core/src/test/resources/vectors/kotlin
-```
-
-### The screens (`app/…/phone`)
-
-Compose and Material 3, in the web interface's tokens (`Theme.kt` mirrors
-`web/src/theme.js`: navy surfaces, the amber accent, account colours handed out
-by ID as the web does) and monospace for titles and names. `PhoneModel` holds
-the state for the life of the process and runs every engine call off the main
-thread; the screens only read it.
-
-- **Lock**: unlock, or with no vault, create one or import a recovery kit (the
-  code is normalised and check-summed as it is typed, as `ImportKit.jsx` does).
-- **Browse**: breadcrumbs, folders, files with their code and a part badge per
-  shard in its account's colour; a sheet per file (preview for pictures, save to
-  Downloads, share, rename, delete); upload with a choice of clouds and k-of-n.
-- **Accounts**: what the phone reaches and why not; connect Google Drive and
-  Dropbox (the person's own OAuth app; the redirect is caught by
-  `OAuthCallback` on `127.0.0.1:8123`, the address the Go server on the phone
-  used, or pasted), S3, WebDAV, a picked folder or one in the app.
-- **About**: the version, and `PhoneScope.NOT_YET`, the same list as the guide.
-
-A vault the Go server kept on the phone is the same file
-(`files/sand/vault.sand`) under the same machine name, so it opens as it is.
-
-### Dependencies
-
-All permissive: Bouncy Castle (Argon2id; MIT-style), kotlinx-serialization-json
-(Apache-2.0), OkHttp (Apache-2.0), zstd-jni (BSD-2-Clause), AndroidX/Compose
-(Apache-2.0). The Proton Drive SDK and its crypto library (GPLv3) left the APK
-with the server they served.
+- the origin's own pages, and `blob:`/`data:` previews, stay in the app;
+- other `http(s)` addresses go to the phone's browser — above all a cloud's
+  sign-in, which Google refuses inside a web view. The provider sends the
+  browser back to the vault's callback, which the browser on the phone reaches
+  as well as the web view (127.0.0.1 is the phone either way), and the page
+  notices the new account by polling, not through the window;
+- `intent:` addresses — how the page hands a film to VLC — are launched after
+  dropping any component or selector the page named and limiting them to apps
+  that take links from a browser, as Chrome does;
+- `javascript:`, `file:`, `content:` and the like are refused.
 
 ## Code layout
 
 ```
 apps/android/
 ├── core/        plain Kotlin, JVM-tested, no Android:
-│                vault/ (the format, the pipeline, the providers, the engine),
-│                Origin, NavigationPolicy, AppConfig, ModeSwitch, MachineName,
-│                Bridge, Transfers, FileNames, DiscoveryProtocol, BackPress
-└── app/         the Android around it:
+│                Origin, NavigationPolicy, AppConfig, ServerLaunch (+ DnsList,
+│                MachineName), ServerSupervisor (+ RestartPolicy, StaleServers),
+│                Health, Bridge, Transfers, FileNames, DiscoveryProtocol
+└── app/         the Android shell around it:
                  MainActivity (web view), PageBridge + assets/sand-bridge.js,
-                 phone/ (PhoneActivity, PhoneModel, the Compose screens,
-                 DocumentTreeStore), SetupActivity, SettingsActivity, Shortcuts,
-                 Downloads, Sharing, SaveToDownloadsActivity, LanDiscovery,
-                 ConfigStore
+                 ServerService + LocalServer + DnsWatcher, Downloads, Sharing,
+                 SaveToDownloadsActivity, SetupActivity, SettingsActivity,
+                 LanDiscovery, ConfigStore
 ```
 
 Anything the app decides lives in `:core` and is tested there
 (`./gradlew -PcoreOnly :core:test`, no Android SDK needed); `:app` is the
 platform glue. The bridge's page side is tested against the real web client in
-[`tests/test_android_app.py`](../../tests/test_android_app.py).
+[`tests/test_android_app.py`](../../tests/test_android_app.py), with the native
+side played in JavaScript.
 
 ## Not built
 
-- Everything in the guide's [not yet](../guide/android.md#not-in-the-phone-app-yet)
-  list, in the native app.
-- Folder uploads: Android's file picker has no folder mode.
-- iOS.
+- Folder uploads: Android's file picker has no folder mode the web view passes
+  through.
+- 32-bit ARM full stack (see above), and iOS, which forbids running a server
+  binary at all.
+- A native file browser. The web interface is the interface.
