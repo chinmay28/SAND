@@ -45,3 +45,6 @@ tests/__pycache__/
 # file parts and must never be committed.
 *.sand
 .sand/
+
+# The phone app's cross-implementation vectors are vaults and parts on purpose.
+!apps/android/core/src/test/resources/vectors/**/*.sand

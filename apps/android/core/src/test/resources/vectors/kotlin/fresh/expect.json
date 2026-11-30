@@ -1,0 +1,44 @@
+{
+  "password": "made on a phone",
+  "instance": "kotlin-phone",
+  "files": [
+    {
+      "path": "/notes.txt",
+      "size": 21,
+      "sha256": "1dd74f38e71303d41be7d76b0a3f162f24bdf095ca40c3534ce090d5295166bb",
+      "scheme": "2-of-3"
+    },
+    {
+      "path": "/Photos/pic.bin",
+      "size": 12345,
+      "sha256": "bbea8617d4bc0d10cb608d282fa827467fbfd1e0f5e7d1f0ce86848e4efd99f0",
+      "scheme": "2-of-3"
+    },
+    {
+      "path": "/Photos/wide.bin",
+      "size": 30000,
+      "sha256": "5f1996bcb7556102ca96946b1784b2106d5090ba1ebd82369b5a21794041bafe",
+      "scheme": "4-of-6"
+    },
+    {
+      "path": "/odd.bin",
+      "size": 8193,
+      "sha256": "29dce9c17efbe4a453a7f85acb082a3c7fda280981516a3018b3683de33c9ea0",
+      "scheme": "3-of-5"
+    },
+    {
+      "path": "/empty.bin",
+      "size": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "scheme": "2-of-3"
+    }
+  ],
+  "absent": [
+    "/gone.txt"
+  ],
+  "folders": [
+    "/Empty",
+    "/Empty/Inside",
+    "/Photos"
+  ]
+}
