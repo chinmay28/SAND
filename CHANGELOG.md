@@ -10,6 +10,18 @@ Each section below is the body of the corresponding GitHub release. A heading
 must name the tag exactly — a tag whose commit builds a different version is a
 tag that shouldn't be published.
 
+## Unreleased
+
+### Android: switch between the phone and a server in one tap
+
+A slim line above the vault in SAND Vault for Android says where the app is —
+**On this phone**, or the server's name — with **Switch** beside it, and a long
+press on the app's icon offers **Switch to this phone** / **Switch to
+pi.local**. Each mode keeps what it had: leaving the phone stops its vault
+without touching it, and the server's address is remembered. With no server
+chosen yet, Switch asks for one first, and Back leaves the phone's vault as it
+was. See [SAND Vault on Android](docs/guide/android.md#switching-between-them).
+
 ## v2026.11.265
 
 **Downloads:** `sand-v2026.11.265-linux-arm64` (the server),
