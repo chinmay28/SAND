@@ -104,6 +104,37 @@ the limit, rather than the `PARSE_ERROR` `http.MaxBytesReader` would produce. Th
 server reads the multipart temp file in place (`UploadStreamAt`) rather than
 spooling it a second time.
 
+An upload can ask for an archive to be unpacked rather than stored
+(`extract-N`, `handlers_extract.go`). The request only delivers it: the archive
+is copied to a spool beside the vault, queued, and the request answered with
+the run's ID. Unpacking is then a run on a context of its own
+(`extract_runs.go`), one archive at a time, which carries on with the page
+closed, holds off the idle lock, and is listed, stopped and dismissed at
+`/api/extracts` the way a detached delete is at `/api/delete/runs`. Locking the
+vault stops and forgets every run; a restart loses them, leaving what was
+stored and a spool the leftovers scan offers to remove.
+
+Reading the archive is `internal/unpack`, which only walks entries and hands
+them over: it stores nothing and vouches for no path. The run puts each entry
+through the same `pathSegments` check a dropped folder's `rel-N` gets and
+stores it with `UploadStream`, so an entry is spooled one at a time and disk
+use is the archive plus its largest file. What it may unpack to is capped
+(the machine settings `extract_limit` and `extract_entries`: 64 GiB and 100,000 on a Pi, 256 GiB and 400,000 on a workstation), because the request ceiling
+bounds what an archive weighs and not what is in it.
+
+A file over the batch budget does not go through `POST /api/files` at all. One
+request is parsed whole and capped at 2 GiB, which left a single larger file —
+a film, a photo service's exported archive — with no way in through the
+browser. It goes up a piece at a time instead (`handlers_pieces.go`): `POST
+/api/uploads` opens it and makes a spool beside the vault, each `PUT` appends a
+piece at the offset it names, and `finish` does to the whole file what the
+multipart upload would have, storing it from the spool or handing the spool
+to an extraction. `piece_uploads.go` is only the reassembly and knows nothing
+of vaults. How large a file may be is the machine setting `upload_limit`, since the spool is this machine's disk. A piece must start where the file has got to; one that does not is
+answered `409` with how much has arrived, which is how a client whose answer
+was lost resumes without writing a piece twice. Uploads left 30 minutes
+without a piece, and all of them when the vault locks, are removed.
+
 ## Error model
 
 Every error is JSON with a human-readable message and a stable code the

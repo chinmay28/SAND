@@ -63,6 +63,14 @@ type Server struct {
 	// MaxUploadSize caps a single multipart upload request.
 	MaxUploadSize int64
 
+	// MaxPieceUploadSize caps a file uploaded a piece at a time. Zero means
+	// the machine's own setting (tuning.Tuning.UploadLimit).
+	MaxPieceUploadSize int64
+
+	// MaxExtractSize caps what one uploaded archive may unpack to. Zero means
+	// the machine's own setting (tuning.Tuning.ExtractLimit).
+	MaxExtractSize int64
+
 	// WebDAV mounts the vault as a WebDAV share at WebDAVPrefix.
 	//
 	// Off by default because it is a second way in, authenticated by the vault
@@ -204,6 +212,14 @@ type Server struct {
 	// bar, and a delete that was detached from the page that started it. See
 	// erase_runs.go.
 	erasures *eraseRuns
+
+	// extracts is the uploaded archives waiting to be unpacked, being
+	// unpacked, and lately finished. See extract_runs.go.
+	extracts *extractRuns
+
+	// pieces is the large files part-way through arriving a piece at a
+	// time. See piece_uploads.go.
+	pieces *pieceUploads[piecePlan]
 
 	// readWatches is the window onto files being opened right now: which
 	// account each is waiting on, and how much of it has been sent. Read by
@@ -388,6 +404,12 @@ func (s *Server) Handler() (http.Handler, error) {
 	}
 	if s.erasures == nil {
 		s.erasures = newEraseRuns()
+	}
+	if s.extracts == nil {
+		s.extracts = newExtractRuns()
+	}
+	if s.pieces == nil {
+		s.pieces = newPieceUploads[piecePlan]()
 	}
 	if s.readWatches == nil {
 		s.readWatches = newReadWatch()
@@ -717,6 +739,12 @@ func (s *Server) Handler() (http.Handler, error) {
 		// POST /api/relocate, the same call the file list's own move uses.
 		"GET /api/degraded": s.handleDegradedList,
 		"POST /api/files":   s.handleFilesUpload,
+		// One file too large for a single request, a piece at a time. See
+		// handlers_pieces.go.
+		"POST /api/uploads":             s.handlePieceUploadBegin,
+		"PUT /api/uploads/{id}":         s.handlePieceUploadWrite,
+		"POST /api/uploads/{id}/finish": s.handlePieceUploadFinish,
+		"DELETE /api/uploads/{id}":      s.handlePieceUploadAbort,
 		// Which files of a choice are already stored at their destination with
 		// the same name and size, asked before a byte of them is sent — the
 		// browser drops those from the upload rather than storing copies.
@@ -737,6 +765,8 @@ func (s *Server) Handler() (http.Handler, error) {
 		"POST /api/delete":              s.handleErase,
 		"GET /api/delete/runs":          s.handleEraseRuns,
 		"DELETE /api/delete/runs/{run}": s.handleEraseStop,
+		"GET /api/extracts":             s.handleExtractRuns,
+		"DELETE /api/extracts/{run}":    s.handleExtractStop,
 		"POST /api/files/{id}/move":     s.handleFileMove,
 		// And a batch of them in one index write, for a plan of thousands.
 		"POST /api/files/move":       s.handleFilesMove,
@@ -825,6 +855,17 @@ func (s *Server) Handler() (http.Handler, error) {
 		// makes the folders and moves the files over the endpoints above, one
 		// at a time.
 		"GET /api/folders/date-sort": s.handleFolderDateSort,
+		// Where everything under a folder would go if it were flattened, all
+		// the way or keeping some levels of folders. Read-only, and run by the
+		// browser the same way.
+		"GET /api/folders/flatten": s.handleFolderFlatten,
+		// The files under a folder dated the day they arrived rather than the
+		// day they were made, by the date in their name or the one inside
+		// them. The GET plans from the index; the POST sets a batch of times
+		// and opens a batch of pictures and videos to read theirs. See
+		// handlers_timestamps.go.
+		"GET /api/folders/timestamps":  s.handleFolderTimestamps,
+		"POST /api/folders/timestamps": s.handleFolderTimestampsFix,
 		// What a folder is holding, in the few figures its menu shows before
 		// anything is done to it: the size of everything under it, how many
 		// files and folders that is, and which accounts hold the parts. The
@@ -1193,7 +1234,7 @@ func (s *Server) autoLockLoop() {
 		if err != nil || !v.Unlocked() {
 			continue
 		}
-		if s.sessions.sweep() > 0 || s.externalActive() || s.transfers.running() > 0 || s.relocations.running() > 0 || s.erasures.running() > 0 {
+		if s.sessions.sweep() > 0 || s.externalActive() || s.transfers.running() > 0 || s.relocations.running() > 0 || s.erasures.running() > 0 || s.extracts.running() > 0 {
 			continue
 		}
 		// A stray-parts scan somebody started and walked away from is use
@@ -1215,6 +1256,8 @@ func (s *Server) autoLockLoop() {
 		s.streams.clear()
 		s.discs.clear()
 		s.mkvs.stopAll()
+		s.extracts.stopAll()
+		s.pieces.stopAll()
 		s.zips.clear()
 		s.strayScans.stopAll()
 		s.reattaches.stopAll()

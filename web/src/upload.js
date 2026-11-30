@@ -117,6 +117,102 @@ export function describePicks({ files, dirs }) {
   return `${folder} and ${loose.length} file${loose.length === 1 ? '' : 's'}`
 }
 
+/* The archives the server can unpack into a folder instead of storing as they
+   are — the same endings, read the same way, as internal/unpack on the other
+   side. Longest first, so "a.tar.gz" loses all of ".tar.gz" and not just the
+   ".gz". */
+const ARCHIVE_ENDINGS = ['.tar.gz', '.tgz', '.zip']
+
+function archiveEnding(name) {
+  const lower = String(name || '').toLowerCase()
+  return ARCHIVE_ENDINGS.find((end) => lower.endsWith(end) && lower.length > end.length) || ''
+}
+
+export function isArchive(name) {
+  return archiveEnding(name) !== ''
+}
+
+/* The folder an archive unpacks into: its name without the ending. */
+export function archiveFolder(name) {
+  const end = archiveEnding(name)
+  return end ? name.slice(0, name.length - end.length) : name
+}
+
+/* The files of a choice that could be unpacked. */
+export function archivePicks({ files }) {
+  return files.filter(({ file }) => isArchive(file.name))
+}
+
+/* What the box that offers to unpack them says. One archive is named, with
+   the folder it would become, because that is the whole of what ticking it
+   changes; several are counted. */
+export function describeExtract(archives) {
+  if (archives.length === 1) {
+    const { name } = archives[0].file
+    return `Extract ${name} into a folder named ${archiveFolder(name)}, instead of storing the archive. It is unpacked on the machine once uploaded, so the page can be closed`
+  }
+  return `Extract the ${archives.length} archives, each into a folder named after it, instead of storing them. They are unpacked on the machine once uploaded, so the page can be closed`
+}
+
+/* An archive sent to be extracted is unpacked by the machine after its upload
+   has been answered (internal/server/extract_runs.go), and the page follows
+   it as a run. These say where one has got to and what it came to. */
+
+/* How far through its archive a run is, as a fraction — or null before it
+   has anything to measure. The archive's own bytes, read out of in all,
+   because that is the one total both a zip and a tar have up front. */
+export function extractFraction(run) {
+  const at = run?.at || {}
+  if (!at.total) return null
+  return Math.min(1, (at.done || 0) / at.total)
+}
+
+export function extractProgressText(run) {
+  if (run?.waiting) return 'waiting for the archive before it'
+  const at = run?.at || {}
+  const files = at.files || 0
+  const count = `${files} file${files === 1 ? '' : 's'} stored`
+  return at.current ? `${count} · ${at.current}` : count
+}
+
+/* What a finished run came to, in a sentence. Stopped, failed and finished
+   all say how much is in the folder, since in every one of them that much
+   is. */
+export function extractOutcomeText(run) {
+  const report = run?.report || {}
+  const n = report.extracted || 0
+  const files = `${n} file${n === 1 ? '' : 's'}`
+  if (run?.cancelled) {
+    return n
+      ? `Stopped extracting ${run.name}. The ${files} already stored are in ${run.dir}.`
+      : `Stopped extracting ${run.name}. Nothing had been stored.`
+  }
+  if (run?.error) {
+    return `Could not extract ${run.name}: ${run.error}`
+      + (n ? ` The ${files} stored before that are in ${run.dir}.` : '')
+  }
+  const failed = report.failed || 0
+  return `Extracted ${run?.name} into ${run?.dir} — ${files} stored`
+    + (failed ? `, ${failed} could not be.` : '.')
+}
+
+/* The lines under that sentence: why anything was not stored, what was left
+   out for not being a file, and what storing had to say. The server keeps the
+   first few of each and counts the rest. */
+export function extractNotes(run) {
+  const report = run?.report || {}
+  const lines = [...(report.failures || [])]
+  const unnamed = (report.failed || 0) - (report.failures || []).length
+  if (unnamed > 0) lines.push(`…and ${unnamed} more that could not be stored.`)
+  const skips = report.skips || []
+  if (skips.length) {
+    const more = (report.skipped || 0) - skips.length
+    lines.push(`Left out, not being files: ${skips.join(', ')}${more > 0 ? ` and ${more} more` : ''}.`)
+  }
+  lines.push(...(report.warnings || []))
+  return lines
+}
+
 /* How to say what was not sent because the destination already had it. Each
    skipped file matters to whoever chose it, but four hundred of them are a
    wall of text, not a notice — so a few are named and the rest are counted.
@@ -194,6 +290,60 @@ export function batchPicks(files, { bytes = BATCH_BYTES, count = BATCH_FILES } =
   }
   if (batch.length) batches.push(batch)
   return batches
+}
+
+/* Whether a file is too big to ride in a batch and goes up a piece at a time
+   instead (POST /api/uploads). A batch is one request, and one request has a
+   ceiling on the server — two gigabytes — besides everything between here and
+   there that can fail it whole. So anything over the batch budget, which
+   would have been a batch of its own anyway, is cut into pieces: no single
+   request is large, a piece that fails is sent again alone, and how big the
+   file is stops mattering. */
+export function goesInPieces(file) {
+  return (file?.size || 0) > BATCH_BYTES
+}
+
+const PIECE_RETRIES = 4
+const pause = (attempt) => new Promise((resolve) => setTimeout(resolve, Math.min(8000, 500 * 2 ** attempt)))
+
+/* Sends a file a piece at a time, in order, and resolves once all of it has
+   been taken.
+
+   `send(offset, blob, onPart)` sends one piece and resolves `{ received }`,
+   how much of the file the server now has. It rejects with an error carrying
+   `received` when the server said where the upload had got to instead — a
+   piece whose answer was lost and so was sent twice, or one cut short part
+   way — and with `fatal` set when no amount of trying again will help.
+
+   The server's word on where it has got to is always taken over our own, so a
+   piece is never skipped and never sent twice into the file. A piece that
+   fails is tried again a few times, further apart each time, which is what
+   rides out a phone changing networks; the count starts over whenever a piece
+   lands. */
+export async function sendInPieces(file, pieceSize, send, { retries = PIECE_RETRIES, wait = pause, onProgress } = {}) {
+  const size = file.size
+  let offset = 0
+  let failures = 0
+
+  while (offset < size) {
+    const end = Math.min(offset + pieceSize, size)
+    const start = offset
+    try {
+      const { received } = await send(start, file.slice(start, end),
+        (fraction) => onProgress?.((start + fraction * (end - start)) / size))
+      if (!(received > start)) throw new Error('the server took the piece but did not keep it')
+      offset = received
+      failures = 0
+    } catch (err) {
+      if (err.fatal) throw err
+      if (typeof err.received === 'number') offset = err.received
+      // Being told the piece had in fact landed is progress, not a failure.
+      if (offset > start) failures = 0
+      else if (++failures > retries) throw err
+      else await wait(failures)
+    }
+    onProgress?.(Math.min(1, offset / size))
+  }
 }
 
 /* What a batch weighs, for working out how far along a run of them is. */

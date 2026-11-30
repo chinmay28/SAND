@@ -185,9 +185,9 @@ Two invariants make that composition safe without the server knowing an
 organizer exists:
 
 - **Names are planned before anything moves.** A folder per camera means
-  `IMG_0001.jpg` in each, so the browser builds the whole target-name set first,
-  against the destination and against each other, and numbers or prefixes the
-  collisions. It joins prefixes with ` - `, because `SanitizeName` keeps only the
+  `IMG_0001.jpg` in each, so the whole target-name set is built first, against
+  the destination and against each other, and collisions are numbered or
+  prefixed. Prefixes are joined with ` - `, because `SanitizeName` keeps only the
   leaf of anything containing a slash. The plan can be shown before it runs
   (`source path → new name`, redrawn per naming choice); past a few hundred rows
   it shows the first and counts the rest.
@@ -203,9 +203,31 @@ converting, re-encrypting and relocating do not; a date sort that restamped what
 it moved would destroy the dates it had just read. Every delete-shaped tool ends
 in the ordinary delete confirmation.
 
+### Flattening
+
+`Vault.Flatten` (`flatten.go`, `GET /api/folders/flatten`) returns the finished
+plan, as the date sort does: folders to make, which file goes where under what
+name, and which folders are left empty. The plan itself is `planFlatten`, a pure
+function over a list of files and a list of folders.
+
+- **`keep` levels of folders survive**, counted from the top (the folders nearest
+  the flattened one stay; deeper files move up to their ancestor at that depth)
+  or from the leaf (each file keeps the last `keep` folders of its path, rebuilt
+  directly under the flattened folder). A file no deeper than `keep` never moves,
+  and every moved file ends no deeper than `keep`, so the tool is idempotent.
+- **Only leaf counting can make two folders meet.** A brought-up folder is
+  identified by the path it came from. With `merge`, every folder wanting a path
+  gets it. Without, the path belongs to the first to take it and later ones are
+  numbered (`cd1 (2)`), while one source folder always gets the same answer, so
+  its files are never split. Folders that keep a file where it is claim their own
+  paths first; a folder the flatten empties does not hold its name against the
+  folders arriving.
+- **Names are never freed by the moves that vacate them**, so the plan holds in
+  any order, including the order a stalled run left behind.
+
 ### Filing by date
 
-The one tool whose plan is not a rearrangement of the survey:
+A plan that is not a rearrangement of the survey either:
 `Vault.DateSort` (`datesort.go`, `GET /api/folders/date-sort`) needs each file's
 modified time, a calendar and a simulation of the tree afterwards, and returns the
 finished plan: folders to make, which file goes where under what name, and which
@@ -226,6 +248,35 @@ folders the moves leave empty. The browser runs it as a flatten runs.
 Month folders use English names (`2026/January`) so they mean the same folder on a
 machine set to another language. A file with no modified time is counted and left
 where it is.
+
+### Fixing timestamps
+
+`internal/filedate` reads the date a file states about itself and knows nothing
+of the vault: `FromName` reads a name, `FromContent` reads EXIF (JPEG, HEIF) or a
+movie header (MP4, MOV) through an `io.ReaderAt`, and `Off` says whether a stored
+time disagrees. `timefix.go` is the vault's half:
+
+- **`Vault.TimeFixes`** (`GET /api/folders/timestamps`) plans from the index. A
+  file whose name states a date goes in `fixes` or is settled; a photo or video
+  whose name states none goes in `readable`. `planTimeFixes` is a pure function
+  of the files, a zone and the present.
+- **`Vault.SetTimes`** applies rows by ID in one index write, with `Retime`'s
+  rollback if the write fails.
+- **`Vault.FixTimesFromContent`** opens a batch of files a few at a time through
+  `OpenReaderAt`, so a photo costs its first chunk, and writes the index once.
+  A file in the pre-chunking format is fetched whole.
+
+Three decisions:
+
+- **Disagreement is more than a day.** A name has no zone, one fixed offset is
+  not a time zone, and a recording's name is its start while its modified time
+  is its end. All of those are hours; an upload-dated file is out by months.
+  Anything finer would be correcting zones it can only guess.
+- **Only `ModifiedAt` changes.** `CreatedAt` is when the file landed here, which
+  the import's re-fetch guard reads.
+- **The date inside cannot be previewed**, since reading it is the cost. So the
+  name half is a plan the browser shows row by row, and the content half is a
+  batch whose answer says what it found.
 
 ### Duplicates
 

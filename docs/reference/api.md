@@ -335,7 +335,8 @@ unlocked vault; **quiet** is a session check that does not count as use;
 | GET · DELETE | `/api/folders/erasing` | session | Folder delete progress · stop |
 | POST | `/api/folders/move` | session | Move a folder |
 | GET · POST | `/api/folders/art` | session | Folder picture |
-| GET | `/api/folders/survey` · `/date-sort` · `/stats` · `/duplicates` | session | Read-only folder analyses |
+| GET | `/api/folders/survey` · `/flatten` · `/date-sort` · `/timestamps` · `/stats` · `/duplicates` | session | Read-only folder analyses |
+| POST | `/api/folders/timestamps` | session | Set modified times, or read them from inside photos and videos |
 | POST | `/api/folders/zip` | session | Mint a folder zip link |
 | GET | `/zip/{token}/{name}` | ticket | Download the zip |
 | POST | `/api/relocate` | session | Move onto other accounts |
@@ -829,6 +830,7 @@ browser cuts a large choice into batches.
 | `rel-N` | The path file N had inside an uploaded folder |
 | `mod-N` | File N's modification time, ms since the epoch |
 | `thumb-N` | A thumbnail JPEG for file N |
+| `extract-N` | `1`/`true` to unpack file N (a `.zip`, `.tar.gz` or `.tgz`) into a folder instead of storing it |
 | `dirs` | Folders of an uploaded tree that hold no file |
 
 Folder paths from `rel-N` and `dirs` are rebuilt under `path` and checked like
@@ -854,6 +856,62 @@ typed names (`400 BAD_PATH`). The answer is `201` if at least one file stored an
 apart. `stage` is `placing`, `reading`, `scattering` or `recording`. A folder
 that could not be made is a result line of its own. `warnings` on an OK result
 note things like a missing spare part or a thumbnail that did not store.
+
+An archive sent with `extract-N` is not stored. Its files are, under a folder
+named after it beside where it would have landed (`photos.zip` → `photos/`); a
+top folder inside the archive with that same name is not nested a second time.
+Entry paths are checked like `rel-N`, symbolic links and other non-files are
+left out, and how much an archive may unpack to and how many entries it may hold are [machine settings](configuration.md#sizing-to-the-machine) (64 GiB and 100,000 on a Pi, 256 GiB and 400,000 on a workstation).
+
+The request only delivers the archive. Its result is `ok` with `run`, the ID of
+a run that unpacks it on the server after the request has been answered and
+whether or not the client is still there; an archive taken this way answers
+`201` though nothing of it is stored yet. A name that is not an archive is
+refused in the request itself (`stage: placing`).
+
+#### GET /api/extracts · DELETE /api/extracts/{run}
+
+The archives waiting, being unpacked and lately finished, oldest first. One is
+unpacked at a time; up to 16 wait.
+
+```json
+{ "runs": [ {
+  "id": "…", "name": "photos.zip", "dir": "/inbox/photos", "vault": "",
+  "waiting": false, "started_at": "…",
+  "at": { "files": 212, "done": 73400320, "total": 104857600, "current": "2024/hike.jpg" },
+  "done": true, "finished_at": "…", "cancelled": false, "error": "",
+  "report": { "extracted": 412, "failed": 1, "failures": ["a/b.jpg: …"],
+              "skipped": 1, "skips": ["link (a symbolic link)"], "warnings": [] }
+} ] }
+```
+
+`at.done`/`at.total` are bytes of the archive read. `report` keeps the first
+ten lines of each kind and counts the rest; it is present beside `error` too,
+as what was stored before the archive failed. `DELETE` stops a waiting or
+running run (what it stored stays) or dismisses a finished one, and answers
+with the list. Results are kept for 30 minutes, held in memory only, and
+dropped when the vault locks.
+
+#### POST /api/uploads · PUT /api/uploads/{id} · POST /api/uploads/{id}/finish
+
+One file too large for a single request, a piece at a time. The web client
+uses it for any file over 256 MB.
+
+| Step | Request | Answer |
+|---|---|---|
+| Open | `POST /api/uploads?vault=` with `{"path", "name", "size", "rel?", "mod?", "overwrite?", "accounts?", "scheme?", "extract?"}` — the fields of `POST /api/files`, for one file | `201 {"id", "piece_size", "received": 0}` |
+| Piece | `PUT /api/uploads/{id}?offset=N`, the bytes as the body (at most 64 MiB) | `200 {"received"}` |
+| Finish | `POST /api/uploads/{id}/finish` | As `POST /api/files`: `{"stored", "results": [one]}`, `201` or `502` |
+| Give up | `DELETE /api/uploads/{id}` | `200` |
+
+`size` is required and may be up to the machine's **Largest upload** setting — 32 GiB on a Pi, 128 GiB on a workstation (`413 TOO_LARGE`). A bad path, a
+bad scheme, or `extract` on a name that is not an archive is refused when the
+upload is opened (`400`). A piece must start at the current `received`;
+otherwise `409 OFFSET` with `received`, and nothing is written — resend from
+there. A piece cut short is kept as far as it got (`400 READ_ERROR`, with
+`received`). Finishing early is `409 INCOMPLETE`. An unknown, finished or
+expired ID is `404 NO_UPLOAD`; an upload expires after 30 minutes without a
+piece, and when the vault locks. At most 8 may be open (`429`).
 
 #### POST /api/files/precheck
 
@@ -1041,14 +1099,29 @@ it is gone.
 | `GET /api/folders/art` | `?path=&vault=` | `{path, candidates: […], truncated, art?: {id?, film?}}` |
 | `POST /api/folders/art` | `{path, id, vault?}` (`id: ""` clears) | same as GET |
 | `GET /api/folders/survey` | `?path=&vault=` | `{path, files: [{id, name, dir, size, ext, depth}], folders: [{path, name, depth, files, total, bytes}]}` |
+| `GET /api/folders/flatten` | `?path=&keep=<levels>&from=top\|leaf&merge=1&prefix=1&vault=` | `{path, keep, from, merge, prefix, depth, moves: [{id, name, dir, size, to, as}], folders: [{path, label, files, bytes, exists}], bytes, kept, clashes, emptied}` |
 | `GET /api/folders/date-sort` | `?path=&grain=month\|year&deep=1&offset=<minutes east of UTC>&vault=` | `{path, grain, deep, offset, folders: [{path, label, year, month, files, bytes, exists}], moves: [{id, name, dir, size, to, as, modified}], bytes, settled, undated, emptied}` |
+| `GET /api/folders/timestamps` | `?path=&deep=1&offset=<minutes east of UTC>&vault=` | `{path, deep, offset, fixes: [{id, name, dir, size, was, to, undated?, day_only?}], readable: [{id, name, dir, size}], settled, unknown}` |
+| `POST /api/folders/timestamps` | `{set?: [{id, modified}], read?: [id], offset?}`; at most 5000 to set and 32 to read | `{fixed, settled, undated, missing: [id], failed: ["path: reason"]}` |
 | `GET /api/folders/stats` | `?path=&vault=` | `{path, files, bytes, folders, stored_bytes, clouds, degraded, newest?}` |
 | `GET /api/folders/duplicates` | `?path=&vault=` | `{path, scanned, videos, content, size, name, film}`; each set `{groups: [{key, files, bytes, waste, certain, title?}], files, extra, waste, partial, crowded}` |
 | `POST /api/folders/zip` | `{path, vault?}` | `201 {url: "/zip/<token>/<name>.zip", name, files, folders, bytes, expires_at, expires_in}`; `409 NEEDS_CONVERSION` if anything under it is in the old format |
 
-The survey, date-sort and duplicates endpoints are read-only planners: the
-browser carries out their plans one item at a time over the move, delete and
-folder endpoints.
+The survey, flatten, date-sort, timestamps (`GET`) and duplicates endpoints are
+read-only planners: the browser carries out their plans one item at a time over
+the move, delete and folder endpoints.
+
+`GET /api/folders/timestamps` lists, from the index alone, the files whose name
+states a date more than a day from their modified time (`fixes`, each with the
+time `to` give it) and the photos and videos with no date in their name
+(`readable`). `POST` carries out a batch: `set` records the given modified times
+in one index write, and `read` opens each file, reads the date in its EXIF or
+movie header, and corrects it if the stored time is more than a day out. In the
+answer, `fixed` counts entries changed, `settled` files read and found right,
+and `undated` files read that carry no date. Only `modified_at` ever changes.
+`offset` is the zone a date with none of its own is read in. `set` takes any
+time, so it is also how a date typed in by hand is applied, to one file or to
+every file in a folder.
 
 #### GET /zip/{token}/{name}
 

@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react'
-import { COLORS, FONT, formatBytes } from '../theme'
+import { COLORS, FONT, formatBytes, formatDate, formatDay } from '../theme'
 import { api } from '../api'
 import { useIsMobile } from '../hooks'
 import { ActionSheet, Banner, Button, IconButton, Modal, Spinner } from './ui'
@@ -11,6 +11,7 @@ import CheckFiles from './CheckFiles'
 import Checksums from './Checksums'
 import Snapshots from './Snapshots'
 import { MakeThumbnails } from './ThumbBackfill'
+import SetDateDialog from './SetDate'
 
 /* Everything you do to a folder rather than to a row in it.
 
@@ -19,12 +20,16 @@ import { MakeThumbnails } from './ThumbBackfill'
    folder — the jobs nobody does one row at a time because doing them one row at
    a time is the reason they never get done.
 
-   Six of them tidy the tree as it stands:
+   Seven of them tidy the tree as it stands:
 
-     · Flatten     — bring every file under this folder up into it.
+     · Flatten     — bring every file under this folder up into it, or keep
+                     some levels of folders, counted from either end.
      · By date     — file them the other way instead: 2026/January, from each
                      file's own modified date. The counterpart to flattening,
                      and the answer to the folder flattening leaves behind.
+     · Fix timestamps — give each file back the date it was made: the one in
+                     its name, or the one a camera wrote inside a photo or a
+                     video. What filing by date needs to be true first.
      · Empty folders — remove the ones holding nothing, however deep.
      · Remove by type — erase every .txt, or every .nfo, under this folder.
      · Select by type — pick them all instead, and use the selection bar.
@@ -61,7 +66,7 @@ import { MakeThumbnails } from './ThumbBackfill'
                      this folder. See Snapshots.jsx.
 
    Two are standing instructions rather than one-off jobs, and that is the whole
-   difference between the halves: the six above happen when you press them, and
+   difference between the halves: the seven above happen when you press them, and
    these two keep happening afterwards.
 
      · Look after it — check the parts of every file on a schedule, or the
@@ -72,10 +77,11 @@ import { MakeThumbnails } from './ThumbBackfill'
 
    They live together because they answer the same question — "what can I do to
    this folder?" — and splitting them across three buttons on a phone toolbar
-   only meant three places to look. Each of the six is planned from one read —
-   api.survey for four of them, and the duplicate and date questions' own walks
-   for the other two, since hashes and calendars are the whole of what those
-   need and none of the four wants either per file — and then run over endpoints
+   only meant three places to look. Each of the seven is planned from one read —
+   api.survey for three of them, and the duplicate, date, timestamp and flatten
+   questions' own walks for the other four, since hashes, calendars, the dates
+   in names and where a folder lands are the whole of what those need — and
+   then run over endpoints
    that already existed: create a folder, move a file, delete a file, remove a
    folder, one item at a time, from here. That is the same bargain the bulk
    actions make: a run that stalls on the fortieth of two hundred has moved
@@ -84,12 +90,13 @@ import { MakeThumbnails } from './ThumbBackfill'
    these dialogs shows what it is about to do, counted, before there is a button
    to do it with.
 
-   Nothing here touches a cloud account. Moving a file between folders and
+   Nothing here touches a cloud account, with two exceptions. Moving a file between folders and
    removing an empty folder are both rewrites of the encrypted index, so a
    flatten of four hundred films is as fast as a rename. Deleting is the
-   exception and always was: erasing a file erases its parts from every account
-   holding them, which is why the three tools that delete hand over to the same
-   confirmation the delete button uses. */
+   first exception and always was: erasing a file erases its parts from every
+   account holding them, which is why the three tools that delete hand over to
+   the same confirmation the delete button uses. Reading the date inside a photo
+   is the second, and it only reads. */
 
 /* The button, beside the film one, because both are things done to the folder
    rather than to anything in it.
@@ -115,7 +122,7 @@ export function OrganizerButton({ automation, mobile, onOpen }) {
     <IconButton
       glyph="🗂"
       label="Organize and automate this folder"
-      title={`Flatten it, file it by date, clear out the empty folders, find the duplicates, act on every file of a kind — or have it looked after on a schedule (${summary})`}
+      title={`Flatten it, file it by date, fix its timestamps, clear out the empty folders, find the duplicates, act on every file of a kind — or have it looked after on a schedule (${summary})`}
       size={mobile ? 44 : 32}
       onClick={onOpen}
       style={{ fontSize: mobile ? '15px' : '13px', color: tint }}
@@ -128,7 +135,7 @@ export function OrganizerButton({ automation, mobile, onOpen }) {
    everything else in the toolbar asks a question.
 
    The two standing rows go last and carry their own state in the hint, because
-   that is the difference worth drawing: the six above are things you are about
+   that is the difference worth drawing: the rows above are things you are about
    to do, and these two are things already happening — or not, which is equally
    worth being told at the moment you are looking for them. */
 export function OrganizerMenu({ path, automation, repoCount = 0, onClose, onPick }) {
@@ -138,14 +145,14 @@ export function OrganizerMenu({ path, automation, repoCount = 0, onClose, onPick
   return (
     <ActionSheet
       title="Organize and automate"
-      subtitle={`Six ways to tidy ${here} and everything under it, each counting what it would do before it does any of it — three ways to ask whether the files there still come back right — thumbnails for the pictures that have none — a snapshot of it all to take or to restore — and two standing instructions that keep going afterwards.`}
+      subtitle={`Seven ways to tidy ${here} and everything under it, each counting what it would do before it does any of it — three ways to ask whether the files there still come back right — thumbnails for the pictures that have none — a snapshot of it all to take or to restore — and two standing instructions that keep going afterwards.`}
       onClose={onClose}
       items={[
         {
           key: 'flatten',
           glyph: '⇤',
           label: 'Flatten into this folder',
-          hint: 'Bring every file below up to here, then drop the folders they came from',
+          hint: 'Bring every file below up to here — or keep some levels of folders — then drop the ones left empty',
           onSelect: () => onPick('flatten'),
         },
         {
@@ -154,6 +161,13 @@ export function OrganizerMenu({ path, automation, repoCount = 0, onClose, onPick
           label: 'File into folders by date',
           hint: 'Ten thousand loose files become 2026/January, from the date each was last changed',
           onSelect: () => onPick('bydate'),
+        },
+        {
+          key: 'times',
+          glyph: '🕓',
+          label: 'Fix timestamps',
+          hint: 'Give photos, videos and dated files back the date they were made — from the name, or from what the camera wrote inside',
+          onSelect: () => onPick('times'),
         },
         {
           key: 'prune',
@@ -266,8 +280,8 @@ function describeStanding(automation) {
 
 /* Whatever was chosen, over one reading of the folder.
 
-   The survey is taken here rather than in each of the four tools that plan from
-   it, so that all four are the same request and the same failure, and so that
+   The survey is taken here rather than in each of the three tools that plan from
+   it, so that all three are the same request and the same failure, and so that
    opening one is a spinner in a dialog rather than a dialog that appears
    already wrong. The duplicate finder is handed over whole: it reads a
    different question and draws its own spinner over it. */
@@ -287,13 +301,15 @@ export function OrganizerTool({ tool, path, vault, providers = [], onClose, onDo
      refresh of the listing behind. */
   const dupes = tool === 'dupes'
   const bydate = tool === 'bydate'
+  const flatten = tool === 'flatten'
+  const times = tool === 'times'
   const sums = tool === 'sums-verify' || tool === 'sums-compute'
   const snaps = tool === 'snap-take' || tool === 'snap-restore'
   const thumbs = tool === 'thumbs'
   const standing = tool === 'automate' || tool === 'repos' || tool === 'check' || sums || snaps || thumbs
 
   useEffect(() => {
-    if (dupes || bydate || standing) return undefined
+    if (dupes || bydate || flatten || times || standing) return undefined
     let live = true
     setSurvey(null)
     setError(null)
@@ -301,7 +317,7 @@ export function OrganizerTool({ tool, path, vault, providers = [], onClose, onDo
       .then((resp) => { if (live) setSurvey(resp) })
       .catch((err) => { if (live) setError(err.message) })
     return () => { live = false }
-  }, [path, vault, tool, dupes, bydate, standing])
+  }, [path, vault, tool, dupes, bydate, flatten, times, standing])
 
   /* A sweep can rebuild files and a refresh writes a new bundle into this
      folder, so in both cases what is on screen is out of date the moment the
@@ -371,6 +387,18 @@ export function OrganizerTool({ tool, path, vault, providers = [], onClose, onDo
     return <ByDate path={path} vault={vault} onClose={onClose} onDone={onDone} />
   }
 
+  /* And so does the flatten, for the same reason: which folders survive, where
+     same-named ones land and what that leaves empty is the server's answer. */
+  if (flatten) {
+    return <Flatten path={path} vault={vault} onClose={onClose} onDone={onDone} />
+  }
+
+  /* And the timestamps: which names state a date, and which files would have
+     to be opened to find one, is a reading no survey carries. */
+  if (times) {
+    return <FixTimes path={path} vault={vault} onClose={onClose} onDone={onDone} />
+  }
+
   if (dupes) {
     return (
       <DuplicatesTool
@@ -394,7 +422,6 @@ export function OrganizerTool({ tool, path, vault, providers = [], onClose, onDo
   }
 
   const shared = { survey, vault, onClose, onDone }
-  if (tool === 'flatten') return <Flatten {...shared} />
   if (tool === 'prune') return <PruneEmpty {...shared} />
   if (tool === 'purge') return <ByType {...shared} mode="remove" />
   return <ByType {...shared} mode="select" onSelect={onSelect} />
@@ -403,6 +430,7 @@ export function OrganizerTool({ tool, path, vault, providers = [], onClose, onDo
 const TITLES = {
   flatten: 'Flatten this folder',
   bydate: 'File into folders by date',
+  times: 'Fix timestamps',
   prune: 'Remove empty folders',
   purge: 'Remove files by type',
   pick: 'Select files by type',
@@ -410,7 +438,7 @@ const TITLES = {
 
 /* --- Flatten ---------------------------------------------------------- */
 
-/* Everything below, brought up to here.
+/* Everything below, brought up to here — or only part of the way.
 
    Two files with the same name is not an edge case in this one, it is the
    normal case: a folder per camera, a folder per season, a folder per disc, and
@@ -418,187 +446,301 @@ const TITLES = {
    moves — either numbered the way a desktop file manager numbers a collision,
    or written out with the folders they came from, which is the difference
    between three files called IMG_0001.jpg and one called
-   "2023 - Corfu - IMG_0001.jpg". The plan is built against the names already
-   here as well as against each other, so a moved file never lands on one that
-   was in this folder all along.
+   "2023 - Corfu - IMG_0001.jpg".
 
-   The emptied folders go afterwards, in the same run, deepest first — they are
-   only empty because the moves in front of them worked, and one that is not
-   empty refuses to be removed rather than taking anything with it. */
-function Flatten({ survey, vault, onClose, onDone }) {
+   A tree that is only too deep does not want flattening all the way, so the
+   dialog asks how many levels of folders to keep and which end they are counted
+   from. Nearest this folder, the top of the tree stays and everything deeper
+   collapses up into it. Nearest the files, each file keeps the folders it sits
+   in and those are brought up to here — the only case where two folders of the
+   same name can meet, and so the only one that asks whether to merge them.
+
+   The plan is the server's answer (api.flattenPlan, vault.Flatten) rather than
+   a reading of the survey, as the date sort's is and for the same reason: where
+   a folder lands once same-named ones are merged or kept apart, and which
+   folders that leaves empty, are worth being able to test. It is asked again
+   whenever a choice changes, and the last answer stays on screen until the next
+   arrives so the controls do not jump about under the pointer.
+
+   The run is the date sort's three passes: make the folders, move the files,
+   remove what was emptied, deepest first — and one that is not empty refuses to
+   be removed rather than taking anything with it. */
+function Flatten({ path, vault, onClose, onDone }) {
+  const [keep, setKeep] = useState(0)
+  const [from, setFrom] = useState('top')
+  const [merge, setMerge] = useState(false)
   const [prefix, setPrefix] = useState(false)
   const [prune, setPrune] = useState(true)
   /* Whether the plan is on screen. Off to begin with, because the answer is
      usually a number and occasionally two hundred rows — but one click away,
      because the number is a promise and the rows are the thing itself. */
   const [showing, setShowing] = useState(false)
+  const [plan, setPlan] = useState(null)
+  const [stale, setStale] = useState(false)
+  const [error, setError] = useState(null)
   const [started, setStarted] = useState(null)
 
-  const base = survey.path
-  const moves = useMemo(() => planMoves(survey, prefix), [survey, prefix])
-  const bytes = moves.reduce((sum, m) => sum + m.size, 0)
-  const renamed = moves.filter((m) => m.to !== m.file).length
-  // The folders the files are actually coming out of, which is not the same as
-  // the folders under here — some of those are already empty.
-  const from = new Set(moves.map((m) => m.from)).size
+  useEffect(() => {
+    let live = true
+    setStale(true)
+    setError(null)
+    api.flattenPlan(path, { keep, from, merge, prefix, vault })
+      .then((resp) => { if (live) { setPlan(resp); setStale(false) } })
+      .catch((err) => { if (live) setError(err.message) })
+    return () => { live = false }
+  }, [path, vault, keep, from, merge, prefix])
 
-  const items = useMemo(() => ([
-    ...moves,
-    ...(prune ? deepestFirst(survey.folders).map((f) => ({
-      kind: 'folder',
-      path: f.path,
-      name: relative(f.path, base),
-    })) : []),
-  ]), [moves, prune, survey.folders, base])
+  const moves = plan?.moves || []
+  const emptied = plan?.emptied || []
+  const items = useMemo(() => {
+    if (!plan) return []
+    return [
+      ...plan.folders.filter((f) => !f.exists).map((f) => ({
+        kind: 'mkdir', path: f.path, name: f.label,
+      })),
+      ...plan.moves.map((m) => ({
+        kind: 'file', id: m.id, dir: m.to, to: m.as,
+        name: relative(`${m.dir}/${m.name}`, plan.path),
+      })),
+      ...(prune ? plan.emptied.map((folder) => ({
+        kind: 'folder', path: folder, name: relative(folder, plan.path),
+      })) : []),
+    ]
+  }, [plan, prune])
 
   if (started) {
     return (
       <Run
         title="Flatten this folder"
-        subtitle={base}
+        subtitle={path}
         items={started}
         verb="Moving"
         done="tidied"
         vault={vault}
-        base={base}
+        base={path}
         onClose={onClose}
         onDone={onDone}
       />
     )
   }
 
+  const here = path === '/' ? 'The root of the vault' : path
+  if (error || !plan) {
+    return (
+      <Modal title={TITLES.flatten} subtitle={here} onClose={onClose} width={480}>
+        {error
+          ? <Banner tone="error">{error}</Banner>
+          : <div style={{ padding: '28px', textAlign: 'center' }}><Spinner size={18} /></div>}
+        <Buttons onClose={onClose} />
+      </Modal>
+    )
+  }
+
+  const landing = (m) => (m.to === plan.path ? m.as : `${relative(m.to, plan.path)}/${m.as}`)
+  const renamed = moves.filter((m) => m.as !== m.name).length
+  // The folders the files are actually coming out of, which is not the same as
+  // the folders under here — some of those are already empty.
+  const out = new Set(moves.map((m) => m.dir)).size
+  const leaf = keep > 0 && from === 'leaf'
+  // What only the folders left holding nothing would be, with no file to move:
+  // still worth offering, since it is what a flatten leaves a tree looking like.
+  const only = moves.length === 0 && emptied.length > 0
+
   return (
-    <Modal
-      title="Flatten this folder"
-      subtitle={base === '/' ? 'The root of the vault' : base}
-      onClose={onClose}
-      width={480}
-    >
-      {moves.length === 0 ? (
+    <Modal title={TITLES.flatten} subtitle={here} onClose={onClose} width={480}>
+      {plan.depth === 0 && emptied.length === 0 ? (
         <>
-          <Banner tone="info">
-            {survey.folders.length === 0
-              ? 'There are no folders under this one — it is already flat.'
-              : 'Every file under this folder is already in it. The folders below hold nothing.'}
-          </Banner>
+          <Banner tone="info">Every file under this folder is already in it — it is already flat.</Banner>
           <Buttons onClose={onClose} />
         </>
       ) : (
-        <>
-          <Count
-            lines={[
-              [`${moves.length} file${moves.length === 1 ? '' : 's'}`, `come up from ${from} folder${from === 1 ? '' : 's'}`],
-              [formatBytes(bytes), 'none of which travels — a file records the folder it is in, and its parts stay where they are'],
-            ]}
-          />
+        <div style={{ opacity: stale ? 0.6 : 1 }}>
+          <Levels keep={keep} max={plan.depth} onChange={setKeep} />
+          {keep > 0 && <End from={from} onChange={setFrom} />}
 
-          <Choice
-            checked={prefix}
-            onChange={setPrefix}
-            label="Name each file after the folders it came from"
-            hint={prefix
-              ? `Like “${sample(moves)}” — nothing is numbered unless two files still collide`
-              : `${renamed} name${renamed === 1 ? '' : 's'} would be numbered to avoid a collision`}
-          />
-          <Choice
-            checked={prune}
-            onChange={setPrune}
-            label="Remove the folders left behind"
-            hint="Emptied by the moves above, so nothing is in them to lose. One that still holds something is refused rather than taken."
-          />
+          {moves.length === 0 ? (
+            <Banner tone="info">
+              {plan.depth === 0
+                ? 'Every file under this folder is already in it.'
+                : `No file sits more than ${keep} folder${keep === 1 ? '' : 's'} down, so keeping ${keep} level${keep === 1 ? '' : 's'} moves nothing.`}
+            </Banner>
+          ) : (
+            <Count
+              lines={[
+                [`${moves.length} file${moves.length === 1 ? '' : 's'}`,
+                  `come up from ${out} folder${out === 1 ? '' : 's'}${plan.folders.length > 0
+                    ? `, into ${plan.folders.length} folder${plan.folders.length === 1 ? '' : 's'}` : ''}`],
+                [formatBytes(plan.bytes), 'none of which travels — a file records the folder it is in, and its parts stay where they are'],
+                ...(plan.kept > 0 ? [[`${plan.kept} left`, 'already no deeper than the levels kept']] : []),
+              ]}
+            />
+          )}
 
-          {/* Under the naming rather than over it: the plan is what the two
-              choices above produce, so it is worth reading after they have been
-              made — and it redraws under the tick, which is the clearest thing
-              either choice could say about itself. */}
-          <div style={{ marginBottom: showing ? '10px' : '16px' }}>
-            <Button size="sm" variant="ghost" onClick={() => setShowing(!showing)}>
-              {showing ? '▾ Hide the moves' : `▸ Show all ${moves.length} move${moves.length === 1 ? '' : 's'}`}
-            </Button>
-          </div>
+          {leaf && (
+            <Choice
+              checked={merge}
+              onChange={setMerge}
+              label="Merge folders that have the same name"
+              hint={describeClashes(plan.clashes, merge)}
+            />
+          )}
+          {moves.length > 0 && (
+            <Choice
+              checked={prefix}
+              onChange={setPrefix}
+              label="Name each file after the folders it came from"
+              hint={prefix
+                ? `Like “${sample(moves)}” — nothing is numbered unless two files still collide`
+                : `${renamed} name${renamed === 1 ? '' : 's'} would be numbered to avoid a collision`}
+            />
+          )}
+          {emptied.length > 0 && (
+            <Choice
+              checked={prune}
+              onChange={setPrune}
+              label={`Remove the ${emptied.length} folder${emptied.length === 1 ? '' : 's'} left holding nothing`}
+              hint="Emptied by the moves above, or empty already, so nothing is in them to lose. One that still holds something is refused rather than taken."
+            />
+          )}
 
-          {showing && (
+          {moves.length > 0 && (
+            <div style={{ marginBottom: showing ? '10px' : '16px' }}>
+              <Button size="sm" variant="ghost" onClick={() => setShowing(!showing)}>
+                {showing ? '▾ Hide the moves' : `▸ Show all ${moves.length} move${moves.length === 1 ? '' : 's'}`}
+              </Button>
+            </div>
+          )}
+
+          {/* Under the choices rather than over them: the plan is what they
+              produce, and it redraws under the tick, which is the clearest
+              thing any of them could say about itself. */}
+          {showing && moves.length > 0 && (
             <Moves
-              rows={moves.map((m) => ({ key: m.id, from: m.name, to: m.to, lit: m.to !== m.file }))}
+              rows={moves.map((m) => ({
+                key: m.id,
+                from: relative(`${m.dir}/${m.name}`, plan.path),
+                to: landing(m),
+                lit: m.as !== m.name,
+              }))}
               note={(
                 <>
                   Every name is against the folder as it will be, so nothing here lands on anything
                   else here. A lit name is one the flatten had to change.
-                  {prune && survey.folders.length > 0
-                    && ` Then ${survey.folders.length} folder${survey.folders.length === 1 ? '' : 's'} go, deepest first.`}
+                  {prune && emptied.length > 0
+                    && ` Then ${emptied.length} folder${emptied.length === 1 ? '' : 's'} go, deepest first.`}
                 </>
               )}
             />
           )}
 
           <Actions>
-            <Button variant="primary" onClick={() => setStarted(items)}>
-              Flatten {moves.length} file{moves.length === 1 ? '' : 's'}
-            </Button>
-            <Button variant="ghost" onClick={onClose}>Cancel</Button>
+            {(moves.length > 0 || (only && prune)) && (
+              <Button variant="primary" disabled={stale} onClick={() => setStarted(items)}>
+                {moves.length > 0
+                  ? `Flatten ${moves.length} file${moves.length === 1 ? '' : 's'}`
+                  : `Remove ${emptied.length} folder${emptied.length === 1 ? '' : 's'}`}
+              </Button>
+            )}
+            <Button variant="ghost" onClick={onClose}>{moves.length > 0 ? 'Cancel' : 'Close'}</Button>
           </Actions>
-        </>
+        </div>
       )}
     </Modal>
   )
 }
 
-/* Where each file would land, worked out before a single one moves.
-
-   Shallowest first, which is the order the survey comes in, so the file that
-   was already nearest the top keeps its name and the deeper duplicate is the
-   one that gets a number. */
-function planMoves(survey, prefix) {
-  const base = survey.path
-  // Every name this folder already holds, so a file arriving from below can
-  // never land on one that has been sitting here all along.
-  const taken = new Set(survey.files.filter((f) => f.depth === 0).map((f) => f.name.toLowerCase()))
-  const moves = []
-
-  for (const file of survey.files) {
-    if (file.depth === 0) continue
-    /* A prefix is joined with a separator rather than with the slash it had:
-       a name is a leaf, and the server keeps only the leaf of anything with a
-       slash in it — which would silently undo the naming. */
-    const wanted = prefix
-      ? `${relative(file.dir, base).split('/').join(' - ')} - ${file.name}`
-      : file.name
-    const to = unique(wanted, taken)
-    taken.add(to.toLowerCase())
-    moves.push({
-      kind: 'file',
-      id: file.id,
-      from: file.dir,
-      file: file.name,
-      // What the progress line reads: where it is coming from, which is the
-      // only thing that tells two files of the same name apart.
-      name: relative(`${file.dir}/${file.name}`, base),
-      to,
-      size: file.size,
-    })
-  }
-  return moves
+/* What merging would do, or what not merging would, in the one figure that
+   says whether the tick matters at all. */
+function describeClashes(clashes, merge) {
+  if (clashes === 0) return 'No two folders coming up share a name, so this changes nothing here.'
+  const some = `${clashes} folder${clashes === 1 ? '' : 's'}`
+  return merge
+    ? `${some} ${clashes === 1 ? 'joins' : 'join'} another of the same name. Files that then collide are numbered, never overwritten.`
+    : `${some} would be numbered to stay apart from another of the same name, like “cd1 (2)”.`
 }
 
-/* A name nothing else has claimed, numbered the way a desktop file manager
-   numbers one. Compared without case, which is stricter than the index is — a
-   vault that can hold both a.jpg and A.jpg is not a folder anybody wants to
-   look at. */
-function unique(name, taken) {
-  if (!taken.has(name.toLowerCase())) return name
+/* How many levels of folders survive. A stepper rather than a field: the
+   answer is a small number with a known ceiling — the deepest file — and past
+   that ceiling there is nothing left to flatten. */
+function Levels({ keep, max, onChange }) {
+  const step = (label, to, off, name) => (
+    <button
+      type="button"
+      aria-label={name}
+      disabled={off}
+      onClick={() => onChange(to)}
+      style={{
+        width: '38px', minHeight: '38px', flexShrink: 0,
+        background: COLORS.bg, border: `1px solid ${COLORS.border}`, borderRadius: '6px',
+        color: off ? COLORS.textMuted : COLORS.text, opacity: off ? 0.5 : 1,
+        fontFamily: FONT.mono, fontSize: '14px', cursor: off ? 'default' : 'pointer',
+      }}
+    >{label}</button>
+  )
 
-  const dot = name.lastIndexOf('.')
-  const stem = dot > 0 ? name.slice(0, dot) : name
-  const ext = dot > 0 ? name.slice(dot) : ''
-  for (let i = 2; i < 1000; i++) {
-    const candidate = `${stem} (${i})${ext}`
-    if (!taken.has(candidate.toLowerCase())) return candidate
-  }
-  return `${stem} (${Date.now()})${ext}`
+  return (
+    <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '8px' }}>
+      <span style={{ flex: 1, minWidth: 0 }}>
+        <span style={{ display: 'block', fontFamily: FONT.sans, fontSize: '12.5px', color: COLORS.text }}>
+          Levels of folders to keep
+        </span>
+        <span style={{
+          display: 'block', marginTop: '3px', fontFamily: FONT.sans,
+          fontSize: '11px', lineHeight: 1.5, color: COLORS.textMuted,
+        }}>
+          {keep === 0
+            ? 'None — every file comes up into this folder'
+            : `The deepest file is ${max} down`}
+        </span>
+      </span>
+      {step('−', keep - 1, keep <= 0, 'Keep one level fewer')}
+      <span
+        aria-live="polite"
+        aria-label={`${keep} level${keep === 1 ? '' : 's'} kept`}
+        style={{
+          width: '26px', textAlign: 'center', fontFamily: FONT.mono,
+          fontSize: '13px', fontWeight: 700, color: COLORS.accentBright,
+        }}
+      >{keep}</span>
+      {step('+', keep + 1, keep >= max, 'Keep one level more')}
+    </div>
+  )
+}
+
+/* Which end the kept levels are counted from. Two buttons, as the scope and
+   the grain are: it is the question the whole answer below is drawn against. */
+function End({ from, onChange }) {
+  const option = (on, label, title) => (
+    <button
+      type="button"
+      onClick={() => onChange(on)}
+      aria-pressed={from === on}
+      title={title}
+      style={{
+        flex: 1,
+        minHeight: '38px',
+        padding: '6px 10px',
+        background: from === on ? COLORS.surfaceRaised : COLORS.bg,
+        border: `1px solid ${from === on ? COLORS.accent : COLORS.border}`,
+        borderRadius: '6px',
+        color: from === on ? COLORS.text : COLORS.textDim,
+        fontFamily: FONT.mono,
+        fontSize: '11.5px',
+        cursor: 'pointer',
+      }}
+    >{label}</button>
+  )
+
+  return (
+    <div style={{ display: 'flex', gap: '6px', marginBottom: '14px' }}>
+      {option('top', 'Nearest this folder', 'The top of the tree stays, and everything deeper collapses up into it')}
+      {option('leaf', 'Nearest the files', 'Each file keeps the folders it sits in, and those are brought up to here')}
+    </div>
+  )
 }
 
 function sample(moves) {
-  const shown = moves[0]?.to || ''
+  const shown = (moves.find((m) => m.as !== m.name) || moves[0])?.as || ''
   return shown.length > 46 ? `${shown.slice(0, 45)}…` : shown
 }
 
@@ -960,6 +1102,298 @@ function Calendar({ folders }) {
         </div>
       ))}
     </div>
+  )
+}
+
+/* --- Timestamps -------------------------------------------------------- */
+
+/* The date each file was made, put back.
+
+   A file has one date of its own here, its modified date, and it is only as
+   good as whatever brought the file in. A photo that came through a chat app, a
+   zip, a cloud's web page — or an upload from before the vault kept dates — is
+   dated the day it arrived, and ten years of pictures read as one afternoon.
+   The date it was taken is usually still there twice: in a name like
+   IMG_20230514_101502.jpg, and inside the file, where the camera wrote it.
+
+   So the plan comes in two halves, and they cost differently. The names are
+   read off the index, and the dialog shows every one of those corrections
+   before there is a button: what the file says now, and what its name says.
+   The photos and videos whose names say nothing have to be opened, which is
+   the one thing under this menu besides deleting that contacts an account — it
+   reads the start of each file from its clouds — and what is inside cannot be
+   shown beforehand, only counted afterwards. It is a tick of its own for that
+   reason, and on to begin with because it is what somebody with a camera roll
+   came for.
+
+   Either way a file is only touched when its date is more than a day from the
+   one it states. Anything closer is a time zone or a long recording, not a
+   wrong date, and the fault this exists for is out by months. That is also
+   what makes it safe to press twice: a file put right agrees with itself, so
+   the second press finds it settled.
+
+   The run is batches over one endpoint: a few hundred names to a request, a
+   handful of files to open to a request, each answering with what it did. */
+function FixTimes({ path, vault, onClose, onDone }) {
+  const [deep, setDeep] = useState(false)
+  const [inside, setInside] = useState(true)
+  const [showing, setShowing] = useState(false)
+  const [plan, setPlan] = useState(null)
+  const [error, setError] = useState(null)
+  const [started, setStarted] = useState(null)
+  /* The way out when what can be read is wrong, or there is nothing to read:
+     one date, typed in, for every file. See SetDate.jsx. */
+  const [typing, setTyping] = useState(false)
+
+  useEffect(() => {
+    let live = true
+    setPlan(null)
+    setError(null)
+    api.timePlan(path, { deep, vault })
+      .then((resp) => { if (live) setPlan(resp) })
+      .catch((err) => { if (live) setError(err.message) })
+    return () => { live = false }
+  }, [path, vault, deep])
+
+  if (typing) {
+    return <SetDateDialog kind="folder" path={path} vault={vault} onClose={onClose} onDone={onDone} />
+  }
+
+  if (started) {
+    return (
+      <TimeRun title={TITLES.times} subtitle={path} steps={started} onClose={onClose} onDone={onDone} />
+    )
+  }
+
+  const here = path === '/' ? 'The root of the vault' : path
+  if (error || !plan) {
+    return (
+      <Modal title={TITLES.times} subtitle={here} onClose={onClose} width={480}>
+        {error
+          ? <Banner tone="error">{error}</Banner>
+          : <div style={{ padding: '28px', textAlign: 'center' }}><Spinner size={18} /></div>}
+        <Buttons onClose={onClose} />
+      </Modal>
+    )
+  }
+
+  const named = plan.fixes.length
+  const openable = plan.readable.length
+  const reading = inside && openable > 0
+  const total = named + (reading ? openable : 0)
+  const files = (n) => `${n} file${n === 1 ? '' : 's'}`
+  const shots = openable === 1 ? '1 photo or video' : `${openable} photos and videos`
+
+  return (
+    <Modal title={TITLES.times} subtitle={here} onClose={onClose} width={480}>
+      <Scope deep={deep} onChange={setDeep} />
+
+      {named + openable === 0 ? (
+        <Banner tone="info">{nothingToFix(plan)}</Banner>
+      ) : (
+        <>
+          <Count
+            lines={[
+              ...(named > 0 ? [[files(named),
+                `${named === 1 ? 'has' : 'have'} a date in ${named === 1 ? 'its' : 'their'} name that ${named === 1 ? 'its' : 'their'} modified date is more than a day from`]] : []),
+              ...(openable > 0 ? [[shots,
+                `${openable === 1 ? 'has' : 'have'} no date in ${openable === 1 ? 'its' : 'their'} name — the date ${openable === 1 ? 'it was' : 'each was'} taken is inside the file`]] : []),
+              ...(plan.settled + plan.unknown > 0 ? [[`${plan.settled + plan.unknown} left`, describeUntimed(plan)]] : []),
+            ]}
+          />
+
+          {openable > 0 && (
+            <Choice
+              checked={inside}
+              onChange={setInside}
+              label={`Read the date taken from inside the ${shots}`}
+              hint="Opens the start of each one from its clouds, which takes about a second a file — the only step here that contacts an account, and it only reads. A file is corrected when its date is more than a day from the one inside it, and left alone when it carries none."
+            />
+          )}
+
+          {named > 0 && (
+            <div style={{ marginBottom: showing ? '10px' : '16px' }}>
+              <Button size="sm" variant="ghost" onClick={() => setShowing(!showing)}>
+                {showing ? '▾ Hide the dates' : `▸ Show all ${named} date${named === 1 ? '' : 's'} read from names`}
+              </Button>
+            </div>
+          )}
+
+          {showing && named > 0 && (
+            <Moves
+              rows={plan.fixes.map((fix) => ({
+                key: fix.id,
+                from: relative(`${fix.dir}/${fix.name}`, plan.path),
+                to: `${fix.day_only ? formatDay(fix.to) : formatDate(fix.to)} (${fix.undated ? 'had no date' : `was ${formatDay(fix.was)}`})`,
+                lit: true,
+              }))}
+              note="Each file, the date its name states, and the date it carries now. A name that gives only a day is set to noon of it. Nothing but the modified date changes: the file stays where it is, as it is."
+            />
+          )}
+
+          <Actions>
+            <Button
+              variant="primary"
+              disabled={total === 0}
+              onClick={() => setStarted(timeSteps(plan, reading))}
+            >
+              {reading ? `Check and fix ${files(total)}` : `Fix ${files(total)}`}
+            </Button>
+            <Button variant="ghost" onClick={onClose}>Cancel</Button>
+          </Actions>
+        </>
+      )}
+
+      {named + openable === 0 && <Buttons onClose={onClose} />}
+
+      <div style={{
+        marginTop: '16px', paddingTop: '12px', borderTop: `1px solid ${COLORS.border}`,
+        display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap',
+      }}>
+        <span style={{
+          flex: 1, minWidth: '180px', fontFamily: FONT.sans, fontSize: '11px',
+          lineHeight: 1.5, color: COLORS.textMuted,
+        }}>
+          Know the date better than the files do? Set one for all of them, or
+          for a single file from its ⋯ menu.
+        </span>
+        <Button size="sm" variant="ghost" onClick={() => setTyping(true)}>Set a date myself…</Button>
+      </div>
+    </Modal>
+  )
+}
+
+/* Why there is nothing to do, which is only sometimes an empty folder. */
+function nothingToFix(plan) {
+  const where = plan.deep ? 'under this folder' : 'in this folder'
+  if (plan.settled > 0 && plan.unknown === 0) {
+    return `Every file ${where} with a date in its name already carries it.`
+  }
+  if (plan.settled + plan.unknown > 0) {
+    return `Nothing ${where} needs fixing: ${describeUntimed(plan)}.`
+  }
+  return `There are no files ${where}.`
+}
+
+/* What is not being touched, and which of the two reasons applies. */
+function describeUntimed(plan) {
+  const parts = []
+  if (plan.settled > 0) {
+    parts.push(`${plan.settled} already dated as ${plan.settled === 1 ? 'its name says' : 'their names say'}`)
+  }
+  if (plan.unknown > 0) {
+    parts.push(`${plan.unknown} with no date in the name and none to read inside`)
+  }
+  return parts.join(', and ')
+}
+
+/* How many names go in one request, and how many files are opened in one. The
+   first is an index write whatever its size. The second is a fetch per file,
+   so a batch is small enough that the bar keeps moving and a stall costs
+   little. */
+const TIMES_PER_REQUEST = 200
+const READS_PER_REQUEST = 8
+
+/* The plan in the pieces it is sent in: the names first, since they are
+   certain and instant, then the files to open. */
+function timeSteps(plan, reading) {
+  const steps = []
+  for (let i = 0; i < plan.fixes.length; i += TIMES_PER_REQUEST) {
+    const rows = plan.fixes.slice(i, i + TIMES_PER_REQUEST)
+    steps.push({
+      set: rows.map((fix) => ({ id: fix.id, modified: fix.to })),
+      read: [],
+      span: rows.length,
+      label: rows[0].name,
+      name: rows.length > 1 ? `${rows.length} files` : rows[0].name,
+    })
+  }
+  const opened = reading ? plan.readable : []
+  for (let i = 0; i < opened.length; i += READS_PER_REQUEST) {
+    const rows = opened.slice(i, i + READS_PER_REQUEST)
+    steps.push({
+      set: [],
+      read: rows.map((file) => file.id),
+      span: rows.length,
+      label: rows[0].name,
+      name: rows.length > 1 ? `${rows.length} files` : rows[0].name,
+    })
+  }
+  return steps
+}
+
+/* The run, and what it came to. Counted from the answers rather than from the
+   steps, because a batch that lands can still hold a file that could not be
+   read, and a file opened and found right is not a file fixed. */
+function TimeRun({ title, subtitle, steps, onClose, onDone }) {
+  const tally = useRef({ fixed: 0, settled: 0, undated: 0, failed: [] })
+  const total = useMemo(() => steps.reduce((sum, step) => sum + step.span, 0), [steps])
+
+  const run = useRun(steps, async (step) => {
+    const resp = await api.fixTimes({ set: step.set, read: step.read })
+    const t = tally.current
+    t.fixed += resp?.fixed || 0
+    t.settled += resp?.settled || 0
+    t.undated += resp?.undated || 0
+    t.failed.push(...(resp?.failed || []))
+    const gone = (resp?.missing || []).length
+    if (gone > 0) t.failed.push(`${gone} file${gone === 1 ? ' is' : 's are'} no longer in the vault`)
+    return null
+  }, onDone)
+
+  const began = useRef(false)
+  useEffect(() => {
+    if (began.current) return
+    began.current = true
+    run.start()
+    // Taken once when the dialog mounts, as the other runs are.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
+  const reached = steps.slice(0, Math.max(0, run.at)).reduce((sum, step) => sum + step.span, 0)
+  const step = steps[Math.max(0, run.at)]
+  const t = tally.current
+  const lines = run.done ? [...run.done.failures, ...t.failed] : []
+
+  return (
+    <Modal title={title} subtitle={subtitle} onClose={run.done ? onClose : undefined} width={480}>
+      {run.done ? (
+        <>
+          <Banner tone={lines.length > 0 ? 'warn' : 'success'}>
+            {t.fixed === 0
+              ? 'No timestamp needed changing.'
+              : `${t.fixed} timestamp${t.fixed === 1 ? '' : 's'} fixed.`}
+            {t.settled > 0 && ` ${t.settled} already agreed with the date inside.`}
+            {t.undated > 0 && ` ${t.undated} carr${t.undated === 1 ? 'ies' : 'y'} no date inside and ${t.undated === 1 ? 'was' : 'were'} left alone.`}
+            {lines.length > 0 && ' The rest are untouched — fixing again picks up exactly what is left.'}
+          </Banner>
+          {lines.length > 0 && (
+            <div style={{ maxHeight: '180px', overflowY: 'auto', marginBottom: '4px' }}>
+              <Banner tone="error">{lines.map((line, i) => <div key={i}>{line}</div>)}</Banner>
+            </div>
+          )}
+          <Actions>
+            <Button variant="primary" onClick={onClose}>Done</Button>
+          </Actions>
+        </>
+      ) : (
+        <>
+          <Meter
+            count={Math.min(total, reached + 1)}
+            total={total}
+            verb={step?.read.length ? 'Reading' : 'Fixing'}
+            label={step?.label}
+          />
+          <p style={{
+            margin: 0, fontFamily: FONT.sans, fontSize: '11.5px',
+            color: COLORS.textMuted, lineHeight: 1.6,
+          }}>
+            Only each file's modified date changes. Each batch is whole once
+            it answers, so nothing is left half done.
+          </p>
+        </>
+      )}
+    </Modal>
   )
 }
 
