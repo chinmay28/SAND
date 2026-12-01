@@ -117,11 +117,8 @@ func (s *Server) handlePieceUploadBegin(w http.ResponseWriter, r *http.Request) 
 	}
 
 	if req.Extract {
-		x := extractor{v: v, scope: plan.scope, limits: s.extractLimits(v), opts: plan.opts}
-		// The archive's own time is not its contents': each entry has one.
-		x.opts.ModifiedAt = time.Time{}
-		var err error
-		if x.format, x.root, x.stem, err = planExtract(plan.place); err != nil {
+		x, err := s.planExtract(v, plan.scope, plan.place, plan.opts)
+		if err != nil {
 			writeError(w, http.StatusBadRequest, err.Error(), "NOT_AN_ARCHIVE")
 			return
 		}

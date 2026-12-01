@@ -241,6 +241,12 @@ type remoteImportRequest struct {
 	// refused with the reason when the machine cannot. See vault.ImportRequest.
 	Grind bool `json:"grind,omitempty"`
 
+	// Extract unpacks each archive in the selection (.zip, .tar.gz, .tgz)
+	// into a folder named after it instead of storing the archive, as an
+	// upload's "extract" does. Other files are imported as usual. See
+	// vault.ImportRequest.
+	Extract bool `json:"extract,omitempty"`
+
 	// Detach runs the import on a context of its own and answers at once,
 	// rather than holding the request open until it is done. Off unless asked
 	// for, so a request that says nothing is the one whose cost is visible
@@ -325,12 +331,15 @@ func (s *Server) handleRemoteImport(w http.ResponseWriter, r *http.Request) {
 				Scheme:     scheme,
 				Overwrite:  req.Overwrite,
 				Grind:      req.Grind,
+				Extract:    req.Extract,
 				OnProgress: s.transferProgress(ticket),
 			})
 			if err != nil {
 				return nil, 0, err
 			}
-			return &summary, summary.Imported, nil
+			// An archive unpacked is something that moved, as much as a
+			// file that arrived as itself.
+			return &summary, summary.Imported + summary.Extracted, nil
 		},
 	}
 	s.runTransfer(w, r, id, req.Detach, job)

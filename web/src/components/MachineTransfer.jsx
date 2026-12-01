@@ -412,6 +412,9 @@ function SourceBrowser({
   // whether it can: null while asking, then the probe's answer.
   const [grind, setGrind] = useState(false)
   const [grinder, setGrinder] = useState(null)
+  // Whether the archives in what is brought are unpacked into folders rather
+  // than stored as archives — the upload dialog's own option, for an import.
+  const [extract, setExtract] = useState(false)
   // Where an import lands: the upload dialog's own starting point, which is
   // the vault's default, and the same picker to change it with.
   const [clouds, setClouds] = useState(() => (providers ? initialSelection(providers, defaults) : []))
@@ -540,6 +543,7 @@ function SourceBrowser({
         dest: path,
         detach,
         grind: grind && !!grinder?.available,
+        extract,
         ...placementFor(providers, clouds, scheme),
       })
       // Detached, the answer is the run rather than the result: the transfer
@@ -733,6 +737,23 @@ function SourceBrowser({
           onChange={setGrind}
           label="Make the parts on the machine"
           help={grindHelp(source, grinder, scheme)}
+        />
+      )}
+
+      {/* Offered whatever is picked, not only when an archive is: a folder
+          that is picked brings whatever is in it, and what is in it is not
+          known until the import has walked it. */}
+      {!exporting && (
+        <Choice
+          checked={extract}
+          disabled={busy}
+          onChange={setExtract}
+          label="Extract archives into folders"
+          help={'Each .zip, .tar.gz or .tgz brought across — picked itself, or found in a folder that was — '
+            + 'is unpacked into a folder named after it instead of being stored as an archive. Everything '
+            + 'else arrives as usual. An archive is copied whole to the machine running SAND before it is '
+            + 'unpacked and removed afterwards, so that machine needs room for it for the moment'
+            + `${grind && grinder?.available ? ` — and its parts are made there, not on ${source.name}` : ''}.`}
         />
       )}
 
@@ -1173,7 +1194,10 @@ function TransferProgress({ run, onStop }) {
   const at = run?.at
   const exporting = run?.kind === 'export'
   const size = at?.size || 0
-  const scattering = at?.stage === 'scattering'
+  // An archive being unpacked is a scatter of each file in it, and is drawn
+  // as one; what it is measured in is the archive, read so far out of in all.
+  const extracting = at?.stage === 'extracting'
+  const scattering = at?.stage === 'scattering' || extracting
 
   /* A file being looked at rather than moved: is it here already, and is the
      time it is filed under the time it has on the machine. No bytes move on
@@ -1215,7 +1239,9 @@ function TransferProgress({ run, onStop }) {
     : exporting
       ? 'gathering from the clouds and sending to the machine…'
       : scattering
-        ? 'splitting, encrypting and scattering…'
+        ? (extracting
+          ? 'unpacking — each file inside is split, encrypted and scattered…'
+          : 'splitting, encrypting and scattering…')
         : at?.stage === 'grinding'
           ? 'read through on the machine for its checksum…'
           : 'coming down from the machine…'
@@ -1414,6 +1440,17 @@ function RemoteEntry({ entry, pickable, checked, disabled, onOpen, onToggle }) {
    happened. Retimed is the part of that answer where something did change: the
    file was already here, and the date it is filed under has been put back to
    the one it has on the machine. */
+/* The archives an import unpacked rather than stored, and how many files came
+   out of them — its own clause, because they are not among the files "brought
+   in" as themselves. */
+export function extractedText(summary) {
+  const archives = summary?.extracted || 0
+  const files = summary?.extracted_files || 0
+  if (!archives && !files) return ''
+  return `, ${archives} archive${archives === 1 ? '' : 's'} extracted `
+    + `(${files.toLocaleString()} file${files === 1 ? '' : 's'})`
+}
+
 function TransferSummary({ summary, kind, lead = '', onDismiss }) {
   const exporting = kind === 'export'
   const failures = (summary.results || []).filter((r) => r.error)
@@ -1422,12 +1459,17 @@ function TransferSummary({ summary, kind, lead = '', onDismiss }) {
   // A file left alone because something else is under its name is worth
   // its own line: it is the one skip a second run will not resolve.
   const inTheWay = exporting ? skipped.filter((r) => r.reason && r.reason !== 'already there') : []
+  // What an archive that did unpack had to say: entries it could not give
+  // up, and things in it that were not files. One that failed outright is
+  // among the failures, with its own reason.
+  const unpackedNotes = (summary.results || []).filter((r) => r.unpacked && !r.error && r.warnings?.length)
 
   return (
     <Banner tone={summary.failed || inTheWay.length ? 'warn' : 'info'} onDismiss={onDismiss}>
       <div>
         {lead && `${lead} `}
         {moved || 0} {exporting ? 'sent' : 'brought in'}
+        {extractedText(summary)}
         {summary.skipped ? `, ${summary.skipped} already there` : ''}
         {summary.retimed ? `, ${summary.retimed} already there with the date put right` : ''}
         {summary.failed ? `, ${summary.failed} failed` : ''}.
@@ -1441,6 +1483,11 @@ function TransferSummary({ summary, kind, lead = '', onDismiss }) {
         <div key={r.path} style={{
           fontFamily: FONT.mono, fontSize: '11px', marginTop: '4px', overflowWrap: 'anywhere',
         }}>{r.path}: {r.error}</div>
+      ))}
+      {unpackedNotes.slice(0, 5).map((r) => (
+        <div key={r.path} style={{
+          fontFamily: FONT.mono, fontSize: '11px', marginTop: '4px', overflowWrap: 'anywhere',
+        }}>{r.path}: {r.warnings.slice(0, 2).join(' · ')}</div>
       ))}
     </Banner>
   )

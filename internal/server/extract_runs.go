@@ -7,6 +7,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/chinmay28/SandHarbor/internal/vault"
 	"github.com/google/uuid"
 )
 
@@ -43,48 +44,12 @@ const maxWaitingExtracts = 16
 // one file at a time, so a timeout costs the file in flight and nothing else.
 const extractRunTimeout = 24 * time.Hour
 
-// maxExtractNotes is how many lines of each kind a report keeps before it
-// only counts: an archive of twenty thousand entries that all fail the same
-// way is one reason said twenty thousand times.
-const maxExtractNotes = 10
-
-// extractProgress is where a run has got to.
-type extractProgress struct {
-	// Files is how many files have been stored so far.
-	Files int `json:"files"`
-	// Done and Total are bytes of the archive itself, read and in all: the
-	// one measure both a zip and a tar have before they have been walked.
-	Done  int64 `json:"done"`
-	Total int64 `json:"total"`
-	// Current is the entry being stored, as the archive names it.
-	Current string `json:"current,omitempty"`
-}
-
-// extractReport is what unpacking an archive came to.
-type extractReport struct {
-	// Extracted counts the files stored.
-	Extracted int `json:"extracted"`
-
-	// Failed counts the entries that could not be stored, and Failures says
-	// why of the first few, a line each: the entry's path and its reason.
-	Failed   int      `json:"failed"`
-	Failures []string `json:"failures,omitempty"`
-
-	// Skipped counts what was left out for not being a file — a link, a
-	// device, a password-protected entry — and Skips names the first few.
-	Skipped int      `json:"skipped"`
-	Skips   []string `json:"skips,omitempty"`
-
-	// Warnings is what storing the files had to say, the first few of them.
-	Warnings []string `json:"warnings,omitempty"`
-}
-
-// note appends a line to one of a report's capped lists.
-func note(list *[]string, line string) {
-	if len(*list) < maxExtractNotes {
-		*list = append(*list, line)
-	}
-}
+// What a run reports as it goes and what it comes to are the vault's own
+// words for an extraction, which is the vault's work. See vault.Extract.
+type (
+	extractProgress = vault.ExtractProgress
+	extractReport   = vault.ExtractReport
+)
 
 // extractRun is one archive, waiting, being unpacked or lately finished.
 type extractRun struct {

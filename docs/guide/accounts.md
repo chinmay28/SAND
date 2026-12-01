@@ -284,6 +284,26 @@ from its first byte. Sending out never overwrites an existing file unless
 server with no browser attached. Reopen the machine to see progress or stop
 it. A restart of the server ends it; run the import again to carry on.
 
+### Extracting archives as they arrive
+
+**Extract archives into folders** unpacks each `.zip`, `.tar.gz` or `.tgz`
+brought across, whether you picked it or it was inside a folder you picked,
+into a folder named after it, instead of storing the archive. `photos.zip`
+arriving in `/inbox` becomes `/inbox/photos/`. Everything else in the selection
+arrives as usual. It is the same option the upload dialog has.
+
+An archive has to be read whole, so it is copied to the machine running SAND
+first and removed once unpacked. That machine needs free disk for the largest
+archive, and the **Largest upload**, **Largest extraction** and **Entries per
+archive** [machine settings](../reference/configuration.md#sizing-to-the-machine)
+apply. This holds even with **Make the parts on the machine**: an archive's
+parts are made on the SAND machine, since the files inside are not out until it
+is there.
+
+Run the same import again and an archive is fetched again, but files already in
+its folder at the same size are left alone, so a second run stores only what
+the first did not. **Replace files already there** stores them all again.
+
 ### Making the parts on the machine
 
 **Make the parts on the machine** has the machine compress, split and seal

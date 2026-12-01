@@ -192,7 +192,11 @@ export function extractOutcomeText(run) {
       + (n ? ` The ${files} stored before that are in ${run.dir}.` : '')
   }
   const failed = report.failed || 0
+  // Left alone for being in the folder already, at the same size: what a
+  // second run over the same archive finds, and why it stores so little.
+  const present = report.present || 0
   return `Extracted ${run?.name} into ${run?.dir} — ${files} stored`
+    + (present ? `, ${present} already there` : '')
     + (failed ? `, ${failed} could not be.` : '.')
 }
 

@@ -63,6 +63,12 @@ const (
 	// of times put right — and without a stage of its own that run reported
 	// nothing at all from beginning to end. See StagePlanning for the same
 	// argument about the walk that comes before it.
+	// StageExtracting is an archive that has been fetched and is being
+	// unpacked into a folder: each file in it split, encrypted and scattered
+	// in turn. Done is how much of the archive has been read, out of its
+	// size. Import with Extract only.
+	StageExtracting TransferStage = "extracting"
+
 	StageChecking TransferStage = "checking"
 
 	// StagePlanning is before any file: the selection being walked to find out
