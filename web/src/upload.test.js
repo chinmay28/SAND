@@ -56,6 +56,7 @@ test('an outcome always says how much is in the folder', () => {
     extractOutcomeText(run({ report: { extracted: 3 } })),
     'Extracted trip.zip into /inbox/trip — 3 files stored.')
   assert.match(extractOutcomeText(run({ report: { extracted: 3, failed: 2 } })), /3 files stored, 2 could not be\./)
+  assert.match(extractOutcomeText(run({ report: { extracted: 1, present: 4 } })), /1 file stored, 4 already there\./)
   assert.match(extractOutcomeText(run({ cancelled: true, report: { extracted: 1 } })), /^Stopped.*The 1 file already stored/)
   assert.match(extractOutcomeText(run({ cancelled: true })), /Nothing had been stored/)
   assert.match(extractOutcomeText(run({ error: 'cut short', report: { extracted: 2 } })), /cut short.*2 files stored before/)

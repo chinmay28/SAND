@@ -307,12 +307,9 @@ func (s *Server) handleFilesUpload(w http.ResponseWriter, r *http.Request) {
 		// under a folder named after it, by a run that carries on after this
 		// request has been answered. See handlers_extract.go.
 		if formExtract(r, i) {
-			x := extractor{
-				v: v, scope: scope, limits: s.extractLimits(v),
-				opts: vault.UploadOptions{Overwrite: overwrite, Accounts: accounts, Scheme: scheme},
-			}
-			var err error
-			if x.format, x.root, x.stem, err = planExtract(place); err != nil {
+			x, err := s.planExtract(v, scope, place,
+				vault.UploadOptions{Overwrite: overwrite, Accounts: accounts, Scheme: scheme})
+			if err != nil {
 				f.Close()
 				result.fail(err, vault.UploadPlacing)
 				results = append(results, result)
@@ -699,38 +696,10 @@ func placeUpload(dir, rel, filename string) uploadPlace {
 }
 
 // pathSegments splits a client-supplied relative path into names that are safe
-// to build a folder out of. Separators are normalized because a Windows browser
-// and a Unix one do not agree on them, "." segments are dropped as the nothing
-// they are, and anything else that is not a plain name is an error rather than
-// something to be quietly repaired.
+// to build a folder out of. The rule is the vault's, since an archive's own
+// paths are held to it too — see vault.RelSegments.
 func pathSegments(rel string) ([]string, error) {
-	rel = strings.TrimSpace(strings.ReplaceAll(rel, "\\", "/"))
-	if rel == "" {
-		return nil, nil
-	}
-	// A path inside a folder is relative by definition. One that is not is
-	// refused rather than quietly read as though it were: no browser writes
-	// this field with a root on it, so whatever did is not describing a
-	// directory somebody chose.
-	if strings.HasPrefix(rel, "/") {
-		return nil, fmt.Errorf("invalid path %q", rel)
-	}
-
-	var segments []string
-	for _, segment := range strings.Split(rel, "/") {
-		switch strings.TrimSpace(segment) {
-		case "", ".":
-			continue
-		case "..":
-			return nil, fmt.Errorf("invalid path %q", rel)
-		}
-		name, err := vault.SanitizeName(segment)
-		if err != nil {
-			return nil, err
-		}
-		segments = append(segments, name)
-	}
-	return segments, nil
+	return vault.RelSegments(rel)
 }
 
 // uploadFolders lists every folder this upload needs, parents first.

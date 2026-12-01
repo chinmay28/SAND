@@ -880,13 +880,15 @@ unpacked at a time; up to 16 wait.
   "waiting": false, "started_at": "…",
   "at": { "files": 212, "done": 73400320, "total": 104857600, "current": "2024/hike.jpg" },
   "done": true, "finished_at": "…", "cancelled": false, "error": "",
-  "report": { "extracted": 412, "failed": 1, "failures": ["a/b.jpg: …"],
+  "report": { "extracted": 412, "present": 0, "failed": 1, "failures": ["a/b.jpg: …"],
               "skipped": 1, "skips": ["link (a symbolic link)"], "warnings": [] }
 } ] }
 ```
 
 `at.done`/`at.total` are bytes of the archive read. `report` keeps the first
-ten lines of each kind and counts the rest; it is present beside `error` too,
+ten lines of each kind and counts the rest; `present` counts files left alone
+because the folder already held them at the same size (extracting the same
+archive again finishes it rather than duplicating it). The report stands beside `error` too,
 as what was stored before the archive failed. `DELETE` stops a waiting or
 running run (what it stored stays) or dismisses a finished one, and answers
 with the list. Results are kept for 30 minutes, held in memory only, and
@@ -1382,11 +1384,21 @@ to, and keep snapshots on. Not accounts: they never hold shards.
 | `PATCH /api/remote/{id}` | same | `{source}` |
 | `DELETE /api/remote/{id}` | | `{removed: true}` |
 | `GET /api/remote/{id}/files` | `?path=` | `{path, parent, at_root?, entries: [{name, size, dir?, modified, symlink?, unreachable?, reason?}], truncated?}` |
-| `POST /api/remote/{id}/import` | `{vault?, paths, dest, accounts?, scheme?, overwrite?, detach?}` | `202 {run}` with `detach`; else `201` (something imported) or `200` `{results: [{path, dest, ok?, skipped?, retimed?, reason?, error?, warnings?}], imported, skipped, failed, retimed?, omitted?}` |
+| `POST /api/remote/{id}/import` | `{vault?, paths, dest, accounts?, scheme?, overwrite?, grind?, extract?, detach?}` | `202 {run}` with `detach`; else `201` (something imported or extracted) or `200` `{results: [{path, dest, ok?, skipped?, retimed?, reason?, error?, warnings?, unpacked?}], imported, skipped, failed, retimed?, extracted?, extracted_files?, omitted?}` |
 | `GET /api/remote/{id}/import` | | `{imports: [run]}` |
 | `DELETE /api/remote/{id}/import/{run}` | | `{imports}` |
 | `POST /api/remote/{id}/export` | `{vault?, paths, dest, overwrite?, detach?}` | as import, with `{results: [{path, dest, size, ok?, skipped?, reason?, error?}], exported, skipped, failed, bytes, omitted?}` |
 | `GET /api/remote/{id}/export` · `DELETE …/export/{run}` | | `{exports}` |
+
+`extract` unpacks each archive in the selection into a folder named after it
+instead of storing it, as `extract-N` does for an upload; other files are
+imported as usual. `extracted` counts archives unpacked and `extracted_files`
+the files stored out of them, neither included in `imported`. An archive's
+result has `dest` as its folder and `unpacked`, the report `GET /api/extracts`
+gives (`extracted`, `present`, `failed`, `failures`, `skipped`, `skips`,
+`warnings`); entries it could not store and things left out are also in
+`warnings`. Progress has the stage `extracting` while one is unpacked, with
+`done`/`size` in bytes of the archive read.
 
 `409 TRANSFER_BUSY` when a transfer cannot start. Exports write files in the
 clear on the machine.

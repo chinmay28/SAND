@@ -10,6 +10,7 @@ import (
 
 	"github.com/chinmay28/SandHarbor/internal/archive"
 	sandsftp "github.com/chinmay28/SandHarbor/internal/sftp"
+	"github.com/chinmay28/SandHarbor/internal/tuning"
 )
 
 // maxImportDepth bounds how deep the walk under a selected folder goes.
@@ -50,6 +51,15 @@ type ImportRequest struct {
 	// instead would be doing what was not asked. See grindsource.go.
 	Grind bool
 
+	// Extract unpacks each archive in the selection (see IsArchive) into a
+	// folder named after it, beside where the archive itself would have
+	// landed, instead of storing the archive. Every other file is imported
+	// as it always is. An archive has to be here whole to be read, so it is
+	// fetched to this machine's disk first and removed once unpacked — even
+	// with Grind, which has nothing to make parts of until the files inside
+	// are out. See Extract.
+	Extract bool
+
 	// OnProgress, when set, is called as files move, so a caller holding the
 	// request open can say where it is. It is called from the goroutine running
 	// the import and must not block: see TransferProgress for what it carries and
@@ -81,6 +91,12 @@ type ImportResult struct {
 
 	Error    string   `json:"error,omitempty"`
 	Warnings []string `json:"warnings,omitempty"`
+
+	// Unpacked is set for an archive that was unpacked rather than stored:
+	// what came of it. Dest is then the folder it was unpacked into. It
+	// stands beside an Error too, as what was stored before the archive
+	// failed.
+	Unpacked *ExtractReport `json:"unpacked,omitempty"`
 }
 
 // worthALine says whether this result is one the summary lists. A file that
@@ -107,6 +123,14 @@ type ImportSummary struct {
 	// them. It is its own count rather than part of Skipped because it is the
 	// one kind of "already there" that changed something.
 	Retimed int `json:"retimed,omitempty"`
+
+	// Extracted counts the archives unpacked into folders rather than
+	// stored, and ExtractedFiles the files stored out of them — including
+	// out of an archive that then failed, since those are stored all the
+	// same. Neither is part of Imported, which is files that arrived as
+	// themselves.
+	Extracted      int `json:"extracted,omitempty"`
+	ExtractedFiles int `json:"extracted_files,omitempty"`
 
 	// Omitted counts the lines Results had no room for. The counts above are
 	// whole regardless; this says only that not every failure is listed.
@@ -257,7 +281,7 @@ func (v *Vault) ImportFromSource(ctx context.Context, scope Scope, id string, re
 			File: i + 1, Files: len(files),
 			Path: f.remote, Dest: path.Join(f.dir, f.name), Name: f.name,
 			Size:      f.size,
-			Completed: summary.Imported, Skipped: summary.Skipped,
+			Completed: summary.Imported + summary.Extracted, Skipped: summary.Skipped,
 			Retimed: summary.Retimed, Failed: summary.Failed,
 		}
 		var report func(TransferStage, int64)
@@ -275,7 +299,12 @@ func (v *Vault) ImportFromSource(ctx context.Context, scope Scope, id string, re
 		}
 
 		result := v.importOne(ctx, scope, client, link, source, f, req, report)
+		if result.Unpacked != nil {
+			summary.ExtractedFiles += result.Unpacked.Extracted
+		}
 		switch {
+		case result.OK && result.Unpacked != nil:
+			summary.Extracted++
 		case result.OK:
 			summary.Imported++
 		case result.Retimed:
@@ -313,6 +342,13 @@ func (v *Vault) importOne(ctx context.Context, scope Scope, client *sandsftp.Cli
 	source Source, f importFile, req ImportRequest, report func(TransferStage, int64)) ImportResult {
 
 	result := ImportResult{Path: f.remote, Dest: path.Join(f.dir, f.name)}
+
+	// An archive to be unpacked is never "already imported": it is not
+	// stored, so there is nothing of its own here to compare it with. What
+	// is compared is each file inside it, by Extract.
+	if req.Extract && IsArchive(f.name) {
+		return v.importArchive(ctx, scope, client, source, f, req, report)
+	}
 
 	if !req.Overwrite {
 		switch what, why := v.importDecision(scope, f); what {
@@ -383,6 +419,116 @@ func (v *Vault) importOne(ctx context.Context, scope Scope, client *sandsftp.Cli
 
 	result.OK = true
 	return result
+}
+
+// importArchive fetches one archive and unpacks it into a folder instead of
+// storing it.
+//
+// Unlike every other file of an import it does not stream: an archive has to
+// be read from somewhere that can be read twice and out of order — a zip's
+// directory is at its end — so it is brought whole to a spool beside the
+// vault, unpacked from there, and the spool removed. That is this machine's
+// disk, which is why the machine's own ceiling on a file held there
+// (tuning.Tuning.UploadLimit) applies to it.
+//
+// Run again, the archive is fetched again, since nothing here says it was
+// ever fetched; but the files already in its folder are left alone, so what
+// the second run stores is only what the first did not.
+func (v *Vault) importArchive(ctx context.Context, scope Scope, client *sandsftp.Client,
+	source Source, f importFile, req ImportRequest, report func(TransferStage, int64)) ImportResult {
+
+	result := ImportResult{Path: f.remote, Dest: path.Join(f.dir, f.name)}
+	root, err := ExtractInto(f.dir, f.name)
+	if err != nil {
+		result.Error = err.Error()
+		return result
+	}
+	result.Dest = root
+
+	if limit := v.Tuning().UploadLimit; f.size > limit {
+		result.Error = fmt.Sprintf(
+			"it is %s, and has to be held whole on this machine to be extracted, which is set to hold at most %s — raise \"Largest upload\" in the machine settings, or import it without extracting",
+			tuning.FormatBytes(f.size), tuning.FormatBytes(limit))
+		return result
+	}
+
+	if report != nil {
+		report(StageFetching, 0)
+	}
+	remote, _, err := client.OpenUnder(source.Root, f.remote)
+	if err != nil {
+		result.Error = err.Error()
+		return result
+	}
+	defer remote.Close()
+
+	spool, discard, err := v.NewSpool()
+	if err != nil {
+		result.Error = err.Error()
+		return result
+	}
+	defer discard()
+
+	var src io.Reader = remote
+	if report != nil {
+		src = &progressReader{r: remote, say: func(done int64) { report(StageFetching, done) }}
+	}
+	size, err := io.Copy(spool, &contextReader{ctx: ctx, r: src})
+	if err != nil {
+		result.Error = fmt.Sprintf("could not fetch the archive: %v", err)
+		return result
+	}
+
+	opts := ExtractOptions{Upload: UploadOptions{Overwrite: req.Overwrite, Accounts: req.Accounts, Scheme: req.Scheme}}
+	if report != nil {
+		opts.OnProgress = func(at ExtractProgress) { report(StageExtracting, at.Done) }
+	}
+	unpacked, err := v.Extract(ctx, scope, f.dir, f.name, spool, size, opts)
+	result.Unpacked = unpacked
+
+	// What the archive had to say for itself, as the lines an import's
+	// summary already knows how to show.
+	if unpacked.Failed > 0 {
+		more := ""
+		if n := unpacked.Failed - len(unpacked.Failures); n > 0 {
+			more = fmt.Sprintf("; and %d more", n)
+		}
+		result.Warnings = append(result.Warnings, fmt.Sprintf("%d of its entries could not be stored: %s%s",
+			unpacked.Failed, strings.Join(unpacked.Failures, "; "), more))
+	}
+	if unpacked.Skipped > 0 {
+		more := ""
+		if n := unpacked.Skipped - len(unpacked.Skips); n > 0 {
+			more = fmt.Sprintf(" and %d more", n)
+		}
+		result.Warnings = append(result.Warnings, fmt.Sprintf("left out, not being files: %s%s",
+			strings.Join(unpacked.Skips, ", "), more))
+	}
+	result.Warnings = append(result.Warnings, unpacked.Warnings...)
+
+	if err != nil {
+		result.Error = err.Error()
+		if unpacked.Extracted > 0 {
+			result.Error += fmt.Sprintf(" (the %d stored before that are in %s)", unpacked.Extracted, root)
+		}
+		return result
+	}
+	result.OK = true
+	return result
+}
+
+// contextReader is a reader that stops when its context does, for a copy
+// that has no other way to be told.
+type contextReader struct {
+	ctx context.Context
+	r   io.Reader
+}
+
+func (c *contextReader) Read(p []byte) (int, error) {
+	if err := c.ctx.Err(); err != nil {
+		return 0, err
+	}
+	return c.r.Read(p)
 }
 
 // importChoice is what to do about a file the vault may already hold.

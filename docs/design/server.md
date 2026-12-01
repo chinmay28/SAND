@@ -114,13 +114,19 @@ closed, holds off the idle lock, and is listed, stopped and dismissed at
 vault stops and forgets every run; a restart loses them, leaving what was
 stored and a spool the leftovers scan offers to remove.
 
-Reading the archive is `internal/unpack`, which only walks entries and hands
-them over: it stores nothing and vouches for no path. The run puts each entry
-through the same `pathSegments` check a dropped folder's `rel-N` gets and
-stores it with `UploadStream`, so an entry is spooled one at a time and disk
-use is the archive plus its largest file. What it may unpack to is capped
-(the machine settings `extract_limit` and `extract_entries`: 64 GiB and 100,000 on a Pi, 256 GiB and 400,000 on a workstation), because the request ceiling
-bounds what an archive weighs and not what is in it.
+Unpacking itself is `vault.Extract`, with two callers: this run, and an import
+from another machine asked to extract (`ImportRequest.Extract`), which fetches
+each archive to a spool and unpacks it in the import's own run rather than
+queueing it. Reading the archive is `internal/unpack`, which only walks entries
+and hands them over: it stores nothing and vouches for no path. `Extract` puts
+each entry through `vault.RelSegments`, the check a dropped folder's `rel-N`
+gets, and stores it with `UploadStream`, so an entry is spooled one at a time
+and disk use is the archive plus its largest file. A file already in the folder
+at the same path and size is left alone, which is what makes running an archive
+again a resumption. What it may unpack to is capped (the machine settings
+`extract_limit` and `extract_entries`: 64 GiB and 100,000 on a Pi, 256 GiB and
+400,000 on a workstation), because the request ceiling bounds what an archive
+weighs and not what is in it.
 
 A file over the batch budget does not go through `POST /api/files` at all. One
 request is parsed whole and capped at 2 GiB, which left a single larger file —

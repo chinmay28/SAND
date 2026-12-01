@@ -457,3 +457,57 @@ func TestLockingTheVaultForgetsItsExtractions(t *testing.T) {
 		t.Errorf("runs = %+v — a result names files, and the vault is shut", runs)
 	}
 }
+
+// The same option on an import from another machine: the archive is fetched
+// and unpacked rather than stored, and the answer says so in its own counts.
+func TestRemoteImportExtractsArchives(t *testing.T) {
+	c := newTestClient(t)
+	c.setup("pw", 3)
+	req, root := remoteFixture(t, "vps")
+	seedRemote(t, filepath.Join(root, "takeout-001.zip"), string(zipOf(t, map[string]string{
+		"Takeout/a.txt": "one", "Takeout/b.txt": "two",
+	})))
+	seedRemote(t, filepath.Join(root, "notes.txt"), "plain")
+	id := c.connectRemote(req)["id"].(string)
+
+	w, body := c.json(http.MethodPost, "/api/remote/"+id+"/import", map[string]any{
+		"paths": []string{"takeout-001.zip", "notes.txt"}, "dest": "/inbox", "extract": true,
+	})
+	if w.Code != http.StatusCreated {
+		t.Fatalf("import: %d %s", w.Code, w.Body.String())
+	}
+	if number(t, body, "imported") != 1 || number(t, body, "extracted") != 1 || number(t, body, "extracted_files") != 2 {
+		t.Errorf("summary = %v", body)
+	}
+	if got := c.names("/inbox"); got != "notes.txt" {
+		t.Errorf("/inbox holds %q, want the plain file and not the archive", got)
+	}
+	if got := c.names("/inbox/takeout-001/Takeout"); got != "a.txt b.txt" {
+		t.Errorf("unpacked folder holds %q", got)
+	}
+
+	// An archive alone still answers 201: something arrived.
+	w, _ = c.json(http.MethodPost, "/api/remote/"+id+"/import", map[string]any{
+		"paths": []string{"takeout-001.zip"}, "dest": "/again", "extract": true,
+	})
+	if w.Code != http.StatusCreated {
+		t.Errorf("an import of only an archive: %d, want 201", w.Code)
+	}
+}
+
+// Extracting the same archive a second time finishes it; it does not store a
+// second copy of everything beside the first.
+func TestExtractingAgainLeavesWhatIsAlreadyThere(t *testing.T) {
+	c := newTestClient(t)
+	c.setup("pw", 3)
+	archive := zipOf(t, map[string]string{"a.txt": "one", "b.txt": "two"})
+
+	c.extract("album.zip", "/", archive)
+	report := reportOf(c.extract("album.zip", "/", archive))
+	if report["extracted"] != float64(0) || report["present"] != float64(2) {
+		t.Errorf("second run: %v, want both found already there", report)
+	}
+	if got := c.names("/album"); got != "a.txt b.txt" {
+		t.Errorf("/album holds %q", got)
+	}
+}
