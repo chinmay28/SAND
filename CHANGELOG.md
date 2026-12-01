@@ -10,7 +10,7 @@ Each section below is the body of the corresponding GitHub release. A heading
 must name the tag exactly — a tag whose commit builds a different version is a
 tag that shouldn't be published.
 
-## v2026.11.272
+## v2026.12.273
 
 ### Android: switch between the phone and a server in one tap
 
