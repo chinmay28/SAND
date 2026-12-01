@@ -61,6 +61,10 @@ class SetupActivity : AppCompatActivity() {
         val store = ConfigStore(this)
         val existing = store.load()
         address.setText(existing.serverAddress)
+        // Opened by a Switch with no server remembered: the server card is
+        // picked, and Back returns to the vault on this phone untouched.
+        val switching = intent.getBooleanExtra(EXTRA_SWITCH, false)
+        if (switching) findViewById<android.widget.TextView>(R.id.intro).setText(R.string.setup_switch_intro)
 
         val canRunHere = LocalServer.available(this)
         if (!canRunHere) {
@@ -87,7 +91,12 @@ class SetupActivity : AppCompatActivity() {
             startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP))
             finish()
         }
-        choose(existing.mode ?: if (canRunHere) null else AppMode.REMOTE)
+        choose(if (switching) AppMode.REMOTE else existing.mode ?: if (canRunHere) null else AppMode.REMOTE)
+    }
+
+    companion object {
+        /** Set when a Switch asks for a server: preselect it, and say Back is safe. */
+        const val EXTRA_SWITCH = "switch"
     }
 
     private fun choose(m: AppMode?) {
