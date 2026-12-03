@@ -1893,6 +1893,32 @@ class TestWhatAFolderIsHolding:
         expect(sheet.get_by_text("nothing in here yet", exact=False).first).to_be_visible(timeout=20000)
         expect(sheet.get_by_text("files", exact=True)).to_have_count(0)
 
+    def test_a_long_name_is_written_out_whole(self, app):
+        """The listing cuts a long name short; the menu is where it is read.
+
+        Five folders from one export differ only in their last few characters,
+        which is exactly the part an ellipsis takes away.
+        """
+        name = "takeout-20261128T184105Z-1-003-photos-and-everything-else"
+        make_folder(app, name)
+
+        app.set_viewport_size({"width": 390, "height": 800})
+        try:
+            app.locator(f'button[aria-label="Actions for {name}"]').click()
+            sheet = app.get_by_role("dialog", name=name)
+            sheet.wait_for(timeout=20000)
+
+            title = sheet.get_by_text(name, exact=True).first
+            expect(title).to_be_visible()
+            # Nothing of it is clipped: it took the lines it needed.
+            assert title.evaluate(
+                "el => el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight"
+            )
+            assert title.evaluate("el => el.getClientRects().length > 0 && el.clientHeight > 30")
+            app.keyboard.press("Escape")
+        finally:
+            app.set_viewport_size({"width": 1280, "height": 720})
+
 
 class TestFolderPictures:
     """A folder can be given a picture of something inside it.
